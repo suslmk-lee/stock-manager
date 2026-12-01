@@ -150,7 +150,7 @@ func TestRankToday(t *testing.T) {
 		t.Fatalf("JEPQ 줄 = %+v", r)
 	}
 	reasons := strings.Join(j.Reasons, "|")
-	if !strings.Contains(reasons, "과거 기준 1년 뒤 평소보다 +24.0%p (싸게 산 날 +35.0% · 평소 +10.0%)") || !strings.Contains(reasons, "1년 중 하위 3% 가격 · 좋은 가격 $54.50 이하") {
+	if !strings.Contains(reasons, "과거 기준 1년 뒤 평소보다 +24.0%p (싸게 산 날 +35.0% · 평소 +10.0%)") || !strings.Contains(reasons, "1년 중 하위 3% 가격 · 3년 중 싼 편 ($54.50 이하)") {
 		t.Fatalf("JEPQ 이유 = %v", j.Reasons)
 	}
 	if j.Warn != "" || j.Note != "아직 내려가는 중 (20일선 $57.27 아래) · 과거엔 멈출 때까지 기다려도 더 싸게 산 경우가 30%뿐" {
@@ -182,13 +182,29 @@ func TestRankToday(t *testing.T) {
 	if f := rows[7]; !near(f.Score, 12.3) || f.Parts.SignalMax != 15 {
 		t.Fatalf("펀드 = %+v (%v)", f.Parts, f.Score)
 	}
-	// 싸 보여도 과거에 안 통한 종목은 주의
-	trap := &PriceZoneRow{PriceZone: models.PriceZone{Currency: "USD", Level: models.ZoneLevelGood, Pos1y: 2, Verdict: models.ZoneVerdictTrap, CheapAvg: -8.6, AllAvg: 0.4, Falling: true}}
-	if w := zoneWarn(trap); w != "싸게 사도 과거엔 1년 뒤 평균 -8.6% (평소 +0.4%)" {
-		t.Fatalf("함정 주의 = %q", w)
+	// 싼 편인데 좋은 가격이 아닌 종목(싼 편 · 주의)은 주의 — 사례가 적으면 고점 대비만
+	trap := &PriceZoneRow{PriceZone: models.PriceZone{Currency: "USD", Level: models.ZoneLevelGood, Judge: models.ZoneJudgeCaution, Pos1y: 2, Verdict: models.ZoneVerdictTrap,
+		CheapAvg: -8.6, AllAvg: 0.4, CheapDays: 300, FromHigh: -32.1, Falling: true}}
+	if w := zoneWarn(trap); w != "싼 편이지만 이렇게 싸진 경우 과거엔 1년 뒤가 평소보다 나빴어요 (이 종목: 싸게 산 날 -8.6% · 평소 +0.4% · 1년 고점 대비 -32%)" {
+		t.Fatalf("싼 편 · 주의 = %q", w)
 	}
-	if w := zoneWarn(&PriceZoneRow{PriceZone: models.PriceZone{Level: models.ZoneLevelHigh, Pos1y: 90, Falling: true}}); w != "" {
-		t.Fatalf("비싼 종목은 주의 없음: %q", w)
+	trap.CheapDays = 12
+	if w := zoneWarn(trap); w != "싼 편이지만 이렇게 싸진 경우 과거엔 1년 뒤가 평소보다 나빴어요 (1년 고점 대비 -32%)" {
+		t.Fatalf("싼 편 · 주의 (사례 적음) = %q", w)
+	}
+	for _, z := range []models.PriceZone{
+		{Level: models.ZoneLevelHigh, Pos1y: 90, Falling: true},
+		{Level: models.ZoneLevelGood, Judge: models.ZoneJudgeGood, Verdict: models.ZoneVerdictWorks, CheapDays: 300},
+		{Level: models.ZoneLevelGreat, Verdict: models.ZoneVerdictTrap, CheapDays: 300}, // 판별 전 예전 기록
+	} {
+		if w := zoneWarn(&PriceZoneRow{PriceZone: z}); w != "" {
+			t.Fatalf("주의 없음이어야 함 (%s/%s): %q", z.Level, z.Judge, w)
+		}
+	}
+	// 크게 빠진 가격은 참고로 (내려가는 중보다 먼저), 점수에는 안 넣는다
+	crash := &PriceZoneRow{PriceZone: models.PriceZone{Currency: "USD", Level: models.ZoneLevelGreat, Judge: models.ZoneJudgeCrash, FromHigh: -47.8, Falling: true, MA20: 50}}
+	if n := zoneNote(crash); n != "1년 고점 대비 -48% · 변동성 큰 종목이 이만큼 빠졌을 때 과거엔 반등이 컸지만 흔들림도 커서 점수에는 안 넣어요" || zoneWarn(crash) != "" {
+		t.Fatalf("크게 빠진 가격 참고 = %q", n)
 	}
 	// 내려가는 중은 주의가 아니라 참고 (기다려도 더 싸게 산 경우가 적었다) — 비싼 종목은 없음
 	if n := zoneNote(&PriceZoneRow{PriceZone: models.PriceZone{Level: models.ZoneLevelHigh, Pos1y: 90, Falling: true}}); n != "" {

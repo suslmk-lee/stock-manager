@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { PriceZoneRow, TodayAccount, TodayParts, TodayPick, ZoneLevel } from '../../types/models';
+import type { PriceZoneRow, TodayAccount, TodayParts, TodayPick, ZoneJudge, ZoneLevel } from '../../types/models';
 import { fmtCcy } from '../../utils/fx';
 import { accountDisplayName } from '../../utils/accountLabel';
 import { feeDay, fxFeeAt, fxRuleOf, krwForUSD, pctText } from '../../utils/fxFee';
@@ -14,18 +14,46 @@ const PARTS: { key: PartKey; label: string; cls: string }[] = [
   { key: 'weight', label: '비중', cls: 'bg-sky-400' },
 ];
 
-/** 가격대 이름과 색 */
+/** 가격대 이름과 색 — 3년 중 위치일 뿐 판단이 아니라 모두 회색 */
 export const ZONE_LEVEL: Record<ZoneLevel, { label: string; badge: string }> = {
-  great: { label: '아주 좋은 가격', badge: 'border border-emerald-400/40 bg-emerald-400/15 text-emerald-200' },
-  good: { label: '좋은 가격', badge: 'border border-emerald-400/30 bg-emerald-400/10 text-emerald-200' },
+  great: { label: '아주 싼 편', badge: 'border border-white/15 bg-white/[0.06] text-zinc-200' },
+  good: { label: '싼 편', badge: 'border border-white/15 bg-white/[0.06] text-zinc-200' },
   fair: { label: '보통', badge: 'border border-white/10 bg-white/[0.04] text-zinc-300' },
   high: { label: '비싼 편', badge: 'border border-white/10 bg-white/[0.04] text-zinc-400' },
 };
 
+/** 싼 편일 때 판별 이름 · 색 · 막대 색 (보유·거래했던 167종목 2000~2025년, 싼 편일 때 1년 뒤 그달 중앙값 대비) */
+export const ZONE_JUDGE: Record<Exclude<ZoneJudge, ''>, { label: string; badge: string; bar: string; title: string }> = {
+  good: {
+    label: '좋은 가격',
+    badge: 'border border-emerald-400/40 bg-emerald-400/15 text-emerald-200',
+    bar: 'bg-emerald-400',
+    title: '싼 편이고 과거에 싸게 산 날이 평소보다 +10%p 이상 더 벌었어요',
+  },
+  crash: {
+    label: '크게 빠진 가격',
+    badge: 'border border-sky-400/30 bg-sky-400/10 text-sky-200',
+    bar: 'bg-sky-400/70',
+    title: '싼 편이고 1년 고점보다 40% 넘게 빠졌어요 (변동성 큰 종목) — 과거엔 반등이 컸지만 흔들림도 커서 점수에는 안 넣어요',
+  },
+  caution: {
+    label: '싼 편 · 주의',
+    badge: 'border border-amber-400/30 bg-amber-400/10 text-amber-200',
+    bar: 'bg-amber-400/70',
+    title: '3년 중 싼 편이지만 이렇게 싸진 경우 과거엔 1년 뒤가 평소보다 나빴어요',
+  },
+};
+
+/** 배지: 싼 편이면 판별, 아니면 가격대 (판별 전 예전 기록은 가격대) */
+export function zoneTag(z: { level?: ZoneLevel; judge?: ZoneJudge }): { label: string; badge: string; title?: string } | null {
+  if (z.judge) return ZONE_JUDGE[z.judge];
+  return z.level ? ZONE_LEVEL[z.level] : null;
+}
+
 const isKR = (t: string) => /\.(KS|KQ)$/i.test(t) || /^FUND:/i.test(t);
 export const pickTitle = (p: Pick<TodayPick, 'ticker' | 'name'>) => (isKR(p.ticker) ? { primary: p.name, secondary: /^FUND:/i.test(p.ticker) ? '펀드' : p.ticker } : { primary: p.ticker, secondary: p.name });
 
-/** 1년 주가 미니 차트 — 좋은 가격 아래를 띠로 칠한다 (선이 보이게 범위에 좋은 가격을 넣는다) */
+/** 1년 주가 미니 차트 — 싼 편(3년 하위 20%) 아래를 띠로 칠한다 (선이 보이게 범위에 그 가격을 넣는다) */
 function Spark({ series, zone }: { series: number[]; zone?: PriceZoneRow | null }) {
   if (series.length < 2) return <div className="grid h-[58px] place-items-center rounded-lg bg-white/[0.03] text-[11px] text-zinc-500">주가 이력 없음</div>;
   const w = 300;
@@ -58,7 +86,7 @@ function Spark({ series, zone }: { series: number[]; zone?: PriceZoneRow | null 
           className="num pointer-events-none absolute left-1 -translate-y-full rounded bg-ink-900/75 px-1 text-[10px] font-medium leading-[14px] text-emerald-300"
           style={{ top: `${Math.max(12, (gy / h) * 100)}%` }}
         >
-          좋은 가격 {fmtCcy(good, zone.currency)}
+          싼 편 {fmtCcy(good, zone.currency)}
         </span>
       )}
     </div>
@@ -134,6 +162,7 @@ export default function TodayCard({ pick: p, onBuy, onDetail }: { pick: TodayPic
   const t = pickTitle(p);
   const a = p.account;
   const z = p.zone;
+  const tag = z ? zoneTag(z) : null;
   const parts = PARTS.map((x) => ({ ...x, value: p.parts[x.key] ?? 0, max: partMax(p.parts, x.key) })).filter((x) => x.max > 0);
   const now = useNow();
   const fx = exchangePlan(a, now);
@@ -173,9 +202,9 @@ export default function TodayCard({ pick: p, onBuy, onDetail }: { pick: TodayPic
         </div>
         <div className="flex flex-col items-end gap-1 text-right">
           <p className="num text-[15px] font-semibold text-white">{fmtCcy(p.price, p.currency)}</p>
-          {z ? (
-            <span className={`badge !py-0 !text-[11px] ${ZONE_LEVEL[z.level].badge}`} title={`1년 중 하위 ${Math.round(z.pos_1y)}% · 3년 중 하위 ${Math.round(z.pos_3y)}%`}>
-              {ZONE_LEVEL[z.level].label}
+          {z && tag ? (
+            <span className={`badge !py-0 !text-[11px] ${tag.badge}`} title={`${tag.title ? `${tag.title} · ` : ''}1년 중 하위 ${Math.round(z.pos_1y)}% · 3년 중 하위 ${Math.round(z.pos_3y)}%`}>
+              {tag.label}
             </span>
           ) : (
             p.from_high_pct < 0 && <p className="num text-[12px] text-rose-300">고점 대비 {p.from_high_pct.toFixed(1)}%</p>

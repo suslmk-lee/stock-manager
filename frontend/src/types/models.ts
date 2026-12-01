@@ -1097,8 +1097,11 @@ export interface FundPrice {
 }
 
 // ── 사기 좋은 가격 (보유 종목 가격대, 백그라운드에서 날짜별로 계산해 30일 보관) ──
+/** 가격대 — 3년 중 위치일 뿐 판단이 아니다 (아주 싼 편 · 싼 편 · 보통 · 비싼 편) */
 export type ZoneLevel = 'great' | 'good' | 'fair' | 'high';
 export type ZoneVerdict = 'works' | 'trap' | 'few';
+/** 싼 편(3년 하위 20%)일 때 판별: 좋은 가격 · 크게 빠진 가격 · 싼 편 · 주의 (싸지 않거나 예전 기록이면 빈 값) */
+export type ZoneJudge = 'good' | 'crash' | 'caution' | '';
 
 export interface PriceZone {
   id: number;
@@ -1116,12 +1119,16 @@ export interface PriceZone {
   pos_3y: number;
   low_1y: number;
   high_1y: number;
-  /** 아주 좋은 가격 (3년 하위 10%) */
+  /** 아주 싼 편 (3년 하위 10%) */
   great: number;
-  /** 좋은 가격 (3년 하위 20%) */
+  /** 싼 편 (3년 하위 20%) */
   good: number;
   /** 3년 중간값 */
   mid: number;
+  /** 1년 고점 대비 (%, 0 이하) */
+  from_high?: number;
+  /** 1년 일간 변동성 (연율 %) */
+  vol?: number;
   /** 최근 1년 배당 ÷ 가격 (%) */
   yield: number;
   /** 지난 배당률 가운데 지금보다 낮았던 비율, -1 = 비교 불가 */
@@ -1139,9 +1146,10 @@ export interface PriceZone {
   cheap_win: number;
   verdict: ZoneVerdict;
   level: ZoneLevel;
+  judge?: ZoneJudge;
   /** 과거 기준 지금 사면 평소보다 1년 뒤 더 기대되는 수익 (%p) = 싸게 산 날의 추가 수익(±30) × 지금 싼 정도 */
   expect: number;
-  /** 가격 매력 0~100 (expect 30%p 면 100) */
+  /** 가격 매력 0~100 = (싸게 산 날의 추가 수익 − 5%p) ÷ 25%p × 지금 싼 정도 — 5%p 미만이면 0 */
   score: number;
   created_at: string;
   updated_at: string;
@@ -1191,6 +1199,7 @@ export interface TodayRow {
   /** 과거 기준 평소보다 1년 뒤 더 기대되는 수익 (%p) */
   expect: number;
   level?: ZoneLevel;
+  judge?: ZoneJudge;
   pos_1y: number;
   good: number;
   verdict?: ZoneVerdict;

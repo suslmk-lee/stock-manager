@@ -58,21 +58,54 @@ func TestComputeZone(t *testing.T) {
 	if z.Verdict != models.ZoneVerdictWorks || z.CheapEpisodes < 2 || z.CheapDays < zoneMinCheapDays || z.CheapAvg <= z.AllAvg || z.CheapWin < 90 {
 		t.Fatalf("자기 검증 = %s · 싼 날 %d(%d구간) 평균 %v 승률 %v · 전체 %v", z.Verdict, z.CheapDays, z.CheapEpisodes, z.CheapAvg, z.CheapWin, z.AllAvg)
 	}
-	// 가격 매력: 싸게 산 날의 추가 수익(34.8 − 11.0 ≈ 23.9%p) × 지금 싼 정도(1) → 23.9 / 30 × 100
-	if math.Abs(z.Expect-(z.CheapAvg-z.AllAvg)) > 0.02 || math.Abs(z.Score-math.Round(z.Expect/30*1000)/10) > 0.11 || z.Score < 70 {
+	// 가격 매력: 싸게 산 날의 추가 수익(34.8 − 11.0 ≈ 23.9%p) × 지금 싼 정도(1) → 기대 23.9%p, 가격 매력 (23.9 − 5) / 25 × 100 ≈ 75.6
+	if math.Abs(z.Expect-(z.CheapAvg-z.AllAvg)) > 0.02 || math.Abs(z.Score-math.Round((z.Expect-5)/25*1000)/10) > 0.11 || z.Score < 70 {
 		t.Fatalf("가격 매력 = %v (기대 %v%%p)", z.Score, z.Expect)
+	}
+	// 판별: 싼 편 + 추가 수익 +10%p 이상 → 좋은 가격 · 바닥이라 1년 고점(120) 대비 −33% · 잔잔한 파동이라 변동성 낮음
+	if z.Judge != models.ZoneJudgeGood || math.Abs(z.FromHigh-(-33.33)) > 0.01 || z.Vol <= 0 || z.Vol > 10 || z.Formula != 3 {
+		t.Fatalf("판별 = %s · 고점 대비 %v · 변동성 %v · 공식 %d", z.Judge, z.FromHigh, z.Vol, z.Formula)
 	}
 
 	// 꼭대기에서 끝나면 비싼 편
 	hi, _ := computeZone("JEPI", zoneSeries(1126, zoneWave), zoneDivs(1126))
-	if hi.Level != models.ZoneLevelHigh || hi.Pos1y != 100 || hi.Falling || hi.Score > 1 {
+	if hi.Level != models.ZoneLevelHigh || hi.Pos1y != 100 || hi.Falling || hi.Score > 1 || hi.Judge != "" || hi.FromHigh != 0 {
 		t.Fatalf("꼭대기 = %+v", hi)
 	}
 
-	// 계속 내려가는 종목: 매일 1년 최저라 싸 보이지만 싸게 산 날이 평소보다 낫지 않다 → 안 통함, 가격 매력 0
+	// 계속 내려가는 종목: 매일 1년 최저라 싸 보이지만 싸게 산 날이 평소보다 낫지 않다 → 안 통함, 가격 매력 0,
+	// 천천히(1년 고점 대비 −22%) 내려와 싸진 경우라 싼 편 · 주의
 	trap, _ := computeZone("NKE", zoneSeries(1000, func(i int) float64 { return 200 * math.Pow(0.999, float64(i)) }), nil)
-	if trap.Verdict != models.ZoneVerdictTrap || trap.CheapAvg >= 0 || trap.Level != models.ZoneLevelGreat || trap.Score != 0 || trap.Expect > 0 || trap.Yield != 0 || trap.YieldPos != -1 {
-		t.Fatalf("함정 = %s · 평균 %v · 가격 매력 %v · 배당 %v/%v", trap.Verdict, trap.CheapAvg, trap.Score, trap.Yield, trap.YieldPos)
+	if trap.Verdict != models.ZoneVerdictTrap || trap.CheapAvg >= 0 || trap.Level != models.ZoneLevelGreat || trap.Score != 0 || trap.Expect > 0 || trap.Yield != 0 || trap.YieldPos != -1 ||
+		trap.Judge != models.ZoneJudgeCaution || math.Abs(trap.FromHigh-(-22.2)) > 0.1 {
+		t.Fatalf("함정 = %s · 평균 %v · 가격 매력 %v · 배당 %v/%v · 판별 %s 고점 대비 %v", trap.Verdict, trap.CheapAvg, trap.Score, trap.Yield, trap.YieldPos, trap.Judge, trap.FromHigh)
+	}
+	// 가격 매력: 추가 수익 5%p 까지는 0, 30%p 면 만점 (더 커도 같음) × 지금 싼 정도
+	for _, c := range []struct{ edge, pos, want float64 }{{-10, 0, 0}, {4, 0, 0}, {5, 0, 0}, {17.5, 0, 50}, {30, 0, 100}, {45, 0, 100}, {30, 20, 80}, {10, 40, 12}} {
+		if got := zoneScore(c.edge, c.pos); math.Abs(got-c.want) > 0.05 {
+			t.Fatalf("가격 매력(추가 %v%%p, 위치 %v) = %v (기대 %v)", c.edge, c.pos, got, c.want)
+		}
+	}
+	// 추가 수익 +4%p 는 좋은 가격이 아님
+	small := z
+	small.CheapAvg, small.AllAvg = 14, 10
+	if zoneJudge(small) != models.ZoneJudgeCaution {
+		t.Fatalf("추가 수익 4%%p 는 좋은 가격이 아님: %s", zoneJudge(small))
+	}
+	// 크게 빠진 가격: 싼 편 + 1년 고점 −40% 이하 + 변동성 36~80% (더 거친 종목·잔잔한 종목은 싼 편 · 주의)
+	for _, c := range []struct {
+		drop, vol float64
+		want      string
+	}{{-45, 50, models.ZoneJudgeCrash}, {-40, 36, models.ZoneJudgeCrash}, {-39.9, 50, models.ZoneJudgeCaution}, {-60, 30, models.ZoneJudgeCaution}, {-60, 80, models.ZoneJudgeCaution}} {
+		x := small
+		x.FromHigh, x.Vol = c.drop, c.vol
+		if got := zoneJudge(x); got != c.want {
+			t.Fatalf("고점 대비 %v · 변동성 %v → %s (기대 %s)", c.drop, c.vol, got, c.want)
+		}
+		x.Level = models.ZoneLevelFair
+		if got := zoneJudge(x); got != "" {
+			t.Fatalf("싸지 않으면 판별 없음: %s", got)
+		}
 	}
 
 	// 국내 종목은 원 단위, 1년이 안 되면 계산하지 않는다
@@ -194,7 +227,7 @@ func TestPriceZoneRefreshAndAlerts(t *testing.T) {
 	}
 	ev := evs[0]
 	if ev.AssetID != jepi.ID || ev.Kind != models.SignalEventKindZone || ev.ToAction != "ZONE" || ev.ReadAt != nil || ev.Name != "JEPI 이름" ||
-		!strings.HasPrefix(ev.Message, "아주 좋은 가격에 들어왔어요 · $80.00") || !strings.Contains(ev.Message, "아직 내려가는 중") {
+		!strings.HasPrefix(ev.Message, "좋은 가격에 들어왔어요 · $80.00 (3년 중 아주 싼 편 $") || !strings.Contains(ev.Message, "아직 내려가는 중") || !strings.Contains(ev.Message, "(평소 +") {
 		t.Fatalf("알림 내용 = %+v", ev)
 	}
 	if evs, _ := f.svc.Alerts(true, f.now); len(evs) != 0 {

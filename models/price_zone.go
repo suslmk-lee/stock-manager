@@ -8,10 +8,16 @@ import "time"
 const (
 	SignalEventKindZone = "zone" // 알림 종류: 사기 좋은 가격대에 들어옴
 
-	ZoneLevelGreat = "great" // 아주 좋은 가격: 3년 종가 하위 10% 이하
-	ZoneLevelGood  = "good"  // 좋은 가격: 3년 종가 하위 20% 이하
+	// 가격대는 위치일 뿐 판단이 아니다 (3년 하위 10% 라는 것만으로는 과거 1년 뒤가 평소보다 좋지 않았다) — 판단은 Judge
+	ZoneLevelGreat = "great" // 아주 싼 편: 3년 종가 하위 10% 이하
+	ZoneLevelGood  = "good"  // 싼 편: 3년 종가 하위 20% 이하
 	ZoneLevelFair  = "fair"  // 보통: 3년 중간값 이하
 	ZoneLevelHigh  = "high"  // 비싼 편
+
+	// 판별: 싼 편(3년 하위 20%)일 때만 매긴다 (그 밖에는 빈 값)
+	ZoneJudgeGood    = "good"    // 좋은 가격: 과거에 싸게 산 날이 평소보다 1년 뒤 +10%p 이상 더 벌었다
+	ZoneJudgeCrash   = "crash"   // 크게 빠진 가격: 1년 고점 대비 −40% 이하, 변동성 36~80% (점수에는 넣지 않는다)
+	ZoneJudgeCaution = "caution" // 싼 편 · 주의: 그 밖 — 천천히 내려와 싸진 경우 과거 1년 뒤가 평소보다 나빴다
 
 	ZoneVerdictWorks = "works" // 과거에 싸게 산 날의 1년 뒤 수익이 평소보다 좋았다
 	ZoneVerdictTrap  = "trap"  // 과거에 싸게 산 날의 1년 뒤 수익이 평소보다 나빴다 (계속 내려간 종목)
@@ -25,18 +31,21 @@ type PriceZone struct {
 	Date     string  `gorm:"size:10;not null;uniqueIndex:idx_price_zone_day;index" json:"date"` // KST YYYY-MM-DD
 	Ticker   string  `gorm:"size:20" json:"ticker"`
 	Currency string  `gorm:"size:3" json:"currency"`
-	Price    float64 `json:"price"`  // 계산에 쓴 가격 (이력의 마지막 종가)
+	Price    float64 `json:"price"`    // 계산에 쓴 가격 (이력의 마지막 종가)
 	PriceAt  int64   `json:"price_at"` // 그 종가의 시각 (unix 초)
-	Years    float64 `json:"years"`  // 쓴 이력 길이 (년)
+	Years    float64 `json:"years"`    // 쓴 이력 길이 (년)
 
 	// 가격 위치: 그 기간 종가 가운데 지금보다 낮았던 비율 (0 = 그 기간 최저, 100 = 최고)
 	Pos1y  float64 `json:"pos_1y"`
 	Pos3y  float64 `json:"pos_3y"`
 	Low1y  float64 `json:"low_1y"`
 	High1y float64 `json:"high_1y"`
-	Great  float64 `json:"great"` // 아주 좋은 가격: 3년 종가 하위 10%
-	Good   float64 `json:"good"`  // 좋은 가격: 3년 종가 하위 20%
+	Great  float64 `json:"great"` // 아주 싼 편: 3년 종가 하위 10%
+	Good   float64 `json:"good"`  // 싼 편: 3년 종가 하위 20%
 	Mid    float64 `json:"mid"`   // 3년 중간값
+	// 1년 고점 대비 (%, 0 이하)와 1년 일간 변동성 (연율 %) — 크게 빠진 가격 판별용
+	FromHigh float64 `json:"from_high"`
+	Vol      float64 `json:"vol"`
 
 	// 배당: 최근 1년 주당 배당 ÷ 가격. 배당률이 낮으면(2% 미만) 점수에 쓰지 않는다
 	Yield          float64 `json:"yield"`            // %, 0 = 배당 없음
@@ -58,16 +67,18 @@ type PriceZone struct {
 	Verdict       string  `gorm:"size:10" json:"verdict"`
 
 	Level string `gorm:"size:10" json:"level"` // great | good | fair | high
+	Judge string `gorm:"size:10" json:"judge"` // good | crash | caution (싼 편일 때만, 예전 기록은 빈 값)
 	// Expect: 과거 기준 지금 사면 평소보다 1년 뒤 더 기대되는 수익 (%p) = 싸게 산 날의 추가 수익(±30) × 지금 싼 정도. 사례가 부족하면 0
 	Expect float64 `json:"expect"`
-	Score  float64 `json:"score"` // 가격 매력 0~100 (Expect 30%p 면 100, 0 이하면 0)
+	// Score: 가격 매력 0~100 = (싸게 산 날의 추가 수익 − 5%p) ÷ 25%p (0~1) × 지금 싼 정도 — 5%p 미만이면 0, 30%p 이상이고 가장 쌀 때 100
+	Score float64 `json:"score"`
 	// Formula: 계산 공식 버전 — 공식이 바뀌면 그날 기록이 새것이어도 다시 계산한다
 	Formula int `gorm:"not null;default:0" json:"formula"`
 
-	Alerted   bool      `gorm:"not null;default:false" json:"-"` // 좋은 가격대에 들어왔다고 알렸다
+	Alerted   bool      `gorm:"not null;default:false" json:"-"` // 좋은 가격에 들어왔다고 알렸다
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// InZone: 좋은 가격 이하
+// InZone: 싼 편 이하 (3년 하위 20%)
 func (z PriceZone) InZone() bool { return z.Level == ZoneLevelGreat || z.Level == ZoneLevelGood }

@@ -18,8 +18,9 @@ import (
 )
 
 // 오늘 살 종목 — 보유 종목 전체에 100점 만점 '오늘 점수'를 매겨 순위를 내고(아래 목록), 살 수 있는 앞의 7개가 추천 카드.
-//   가격 매력 70 : 과거에 싸게 산 날이 평소보다 1년 뒤 더 번 정도(±30%p) × 지금 싼 정도 (price_zone.go)
-//                  — 보유 156종목 백테스트(2018년 말~2025년 매달, 1년 뒤 총수익)에서 종목을 고르는 힘이 가장 일관됐다. 펀드는 거래소 가격이 없어 0 (다른 항목으로 넘기지 않는다).
+//   가격 매력 70 : 과거에 싸게 산 날이 평소보다 1년 뒤 더 번 정도(5%p 부터 30%p 까지) × 지금 싼 정도 (price_zone.go)
+//                  — 보유 156종목 백테스트(2018년 말~2025년 매달, 1년 뒤 총수익)에서 종목을 고르는 힘이 가장 일관됐고, 보유·거래했던 167종목 2000~2025년으로
+//                  넓혀 5%p 미만을 0 으로 바꿨다. 크게 빠진 가격(판별)은 점수에 넣지 않는다. 펀드는 거래소 가격이 없어 0 (다른 항목으로 넘기지 않는다).
 //                  싸게 산 사례가 적은 종목(1년 하위 20%였던 날이 40일 미만 — 꾸준히 오른 종목·짧은 이력)과 가격대가 없는 주식(상장 1년 미만)은 0 대신 그날 다른 보유 종목의
 //                  가격 매력 중간값 — 같은 백테스트에서 0보다 순위가 잘 맞았고, 적은 사례로 따로 추정하면 오히려 틀렸다.
 //   매수 신호 15 : 매매 신호의 매수 조건을 얼마나 채웠나 ('매수 검토'면 만점)
@@ -99,6 +100,7 @@ type TodayRow struct {
 	HasZone  bool       `json:"has_zone"`
 	Expect   float64    `json:"expect"` // 과거 기준 평소보다 1년 뒤 더 기대되는 수익 (%p)
 	Level    string     `json:"level,omitempty"`
+	Judge    string     `json:"judge,omitempty"` // 싼 편일 때 판별: good | crash | caution
 	Pos1y    float64    `json:"pos_1y"`
 	Good     float64    `json:"good"`
 	Verdict  string     `json:"verdict,omitempty"`
@@ -422,7 +424,7 @@ func rankToday(items []SignalItem, divRows map[uint]DivScoreRow, zones map[uint]
 		if z, ok := zones[it.AssetID]; ok {
 			zz := z
 			x.zone = &zz
-			r.HasZone, r.Expect, r.Level, r.Pos1y, r.Good, r.Verdict, r.Falling = true, z.Expect, z.Level, z.Pos1y, z.Good, z.Verdict, z.Falling
+			r.HasZone, r.Expect, r.Level, r.Judge, r.Pos1y, r.Good, r.Verdict, r.Falling = true, z.Expect, z.Level, z.Judge, z.Pos1y, z.Good, z.Verdict, z.Falling
 			r.Parts.Price = todayPriceMax * clamp01(z.Score/100)
 			if z.CheapDays < zoneMinCheapDays {
 				r.Parts.Price, r.PriceNeutral = todayPriceMax*clamp01(neutral/100), true
@@ -650,16 +652,16 @@ func todayReasons(it SignalItem, p TodayPick, metLabels []string, row DivScoreRo
 	zoneLine := false
 	if z := p.Zone; z != nil {
 		zoneLine = true
-		if z.Expect > 0 {
+		if z.Score > 0 {
 			out = append(out, fmt.Sprintf("과거 기준 1년 뒤 평소보다 %+.1f%%p (싸게 산 날 %+.1f%% · 평소 %+.1f%%)", z.Expect, z.CheapAvg, z.AllAvg))
 		}
 		switch z.Level {
 		case models.ZoneLevelGreat:
-			out = append(out, fmt.Sprintf("1년 중 하위 %.0f%% 가격 · 아주 좋은 가격 %s 이하", z.Pos1y, holdingMoney(z.Great, z.Currency)))
+			out = append(out, fmt.Sprintf("1년 중 하위 %.0f%% 가격 · 3년 중 아주 싼 편 (%s 이하)", z.Pos1y, holdingMoney(z.Great, z.Currency)))
 		case models.ZoneLevelGood:
-			out = append(out, fmt.Sprintf("1년 중 하위 %.0f%% 가격 · 좋은 가격 %s 이하", z.Pos1y, holdingMoney(z.Good, z.Currency)))
+			out = append(out, fmt.Sprintf("1년 중 하위 %.0f%% 가격 · 3년 중 싼 편 (%s 이하)", z.Pos1y, holdingMoney(z.Good, z.Currency)))
 		default:
-			out = append(out, fmt.Sprintf("1년 중 하위 %.0f%% 가격 · 좋은 가격은 %s 이하", z.Pos1y, holdingMoney(z.Good, z.Currency)))
+			out = append(out, fmt.Sprintf("1년 중 하위 %.0f%% 가격 · 싼 편은 %s 이하", z.Pos1y, holdingMoney(z.Good, z.Currency)))
 		}
 	}
 	if it.Action != SignalBuy && p.MetBuy > 0 {
@@ -684,18 +686,26 @@ func todayReasons(it SignalItem, p TodayPick, metLabels []string, row DivScoreRo
 	return firstN(out, 3)
 }
 
-// zoneWarn: 가격이 싸 보여도 조심할 점 (싸게 사도 과거에 안 통했던 종목)
+// zoneWarn: 싼 편인데 좋은 가격으로 판별되지 않은 종목 (싼 편 · 주의) — 천천히 내려와 싸진 경우로, 보유·거래했던 167종목 2000~2025년에서
+// 1년 뒤가 그달 중앙값보다 −5.3%p(중앙값) · 이긴 비율 39% (네 시기 모두 나빴다)
 func zoneWarn(z *PriceZoneRow) string {
-	if z == nil || !(z.InZone() || z.Pos1y <= 30) || z.Verdict != models.ZoneVerdictTrap {
+	if z == nil || z.Judge != models.ZoneJudgeCaution {
 		return ""
 	}
-	return fmt.Sprintf("싸게 사도 과거엔 1년 뒤 평균 %+.1f%% (평소 %+.1f%%)", z.CheapAvg, z.AllAvg)
+	if z.CheapDays >= zoneMinCheapDays {
+		return fmt.Sprintf("싼 편이지만 이렇게 싸진 경우 과거엔 1년 뒤가 평소보다 나빴어요 (이 종목: 싸게 산 날 %+.1f%% · 평소 %+.1f%% · 1년 고점 대비 %.0f%%)", z.CheapAvg, z.AllAvg, z.FromHigh)
+	}
+	return fmt.Sprintf("싼 편이지만 이렇게 싸진 경우 과거엔 1년 뒤가 평소보다 나빴어요 (1년 고점 대비 %.0f%%)", z.FromHigh)
 }
 
 // zoneNote: 참고할 흐름 — 아직 내려가는 중. 기다리라는 뜻이 아니다: 보유 종목 백테스트(2018년 말~2025년)에서
 // 가격 매력 상위 종목이 내려가는 중일 때 멈출 때까지 기다렸다 사면 보통 3거래일 뒤, 평균 0.4% 더 비쌌고 더 싸게 산 경우는 30%였다
 // (1년 뒤 수익도 내려가는 중이던 때와 아닐 때가 같았다).
+// 크게 빠진 가격이면 그것을 먼저 — 변동성 큰 종목이 이만큼 빠졌을 때 과거 1년 뒤 반등이 컸지만(중앙 +13.4%p) 점수에는 넣지 않는다.
 func zoneNote(z *PriceZoneRow) string {
+	if z != nil && z.Judge == models.ZoneJudgeCrash {
+		return fmt.Sprintf("1년 고점 대비 %.0f%% · 변동성 큰 종목이 이만큼 빠졌을 때 과거엔 반등이 컸지만 흔들림도 커서 점수에는 안 넣어요", z.FromHigh)
+	}
 	if z == nil || !z.Falling || !(z.InZone() || z.Pos1y <= 30) {
 		return ""
 	}

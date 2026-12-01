@@ -17,11 +17,12 @@ import (
 
 // 사기 좋은 가격 — 보유 종목마다 자기 과거 가격(10년 일봉)과 배당으로 "지금이 싼가"를 계산해 KST 날짜별로 DB 에 남긴다.
 //   가격 위치 : 오늘 가격이 최근 1년 · 3년 종가 가운데 하위 몇 %인가
-//   가격대    : 아주 좋은 가격 = 3년 종가 하위 10%, 좋은 가격 = 하위 20%, 보통 = 중간값 이하
+//   가격대    : 아주 싼 편 = 3년 종가 하위 10%, 싼 편 = 하위 20%, 보통 = 중간값 이하 (위치일 뿐 판단이 아니다)
 //   배당      : 최근 1년 배당 ÷ 가격이 지난 5년 배당률 가운데 어디인가 (배당률 2% 이상만 점수에 쓴다)
 //   흐름      : 20일선 아래이고 직전 20거래일 저점에서 2% 안쪽이면 '아직 내려가는 중'
 //   자기 검증 : 과거에 1년 종가 하위 20%였던 날 샀다면 1년 뒤 총수익(배당 재투자)이 모든 날보다 좋았나
-//   가격 매력 : 과거에 싸게 산 날이 평소보다 1년 뒤 더 번 정도(±30%p) × 지금 싼 정도 → 0~100 (30%p 면 만점, 0 이하·사례 부족이면 0)
+//   가격 매력 : 과거에 싸게 산 날이 평소보다 1년 뒤 더 번 정도(%p)에서 5%p 를 빼 25%p 면 만점(0~1) × 지금 싼 정도 → 0~100 (5%p 미만·사례 부족이면 0)
+//   판별      : 싼 편(3년 하위 20%)일 때 좋은 가격 · 크게 빠진 가격 · 싼 편·주의 (zoneJudge)
 // 계산은 백그라운드에서 몇 시간마다 (앱과 서버가 같은 DB 를 쓰므로 오늘 기록이 새것이면 건너뛴다), 30일 지난 기록은 지운다.
 
 const (
@@ -135,6 +136,20 @@ func computeZone(ticker string, points []PricePoint, divs []DividendEvent) (mode
 	s3 := append([]float64(nil), y3...)
 	sort.Float64s(s3)
 	z.Low1y, z.High1y = s1[0], s1[len(s1)-1]
+	z.FromHigh = round2((cur/z.High1y - 1) * 100)
+	// 1년 일간 변동성 (연율 %)
+	var rs, rss float64
+	m := 0
+	for i := max(1, n-zoneYearCloses); i < n; i++ {
+		r := math.Log(closes[i] / closes[i-1])
+		rs += r
+		rss += r * r
+		m++
+	}
+	if m > 1 {
+		mean := rs / float64(m)
+		z.Vol = round2(math.Sqrt(math.Max(0, rss/float64(m)-mean*mean)*zoneYearCloses) * 100)
+	}
 	z.Great = priceRound(zoneQuantile(s3, 0.1), ccy)
 	z.Good = priceRound(zoneQuantile(s3, 0.2), ccy)
 	z.Mid = priceRound(zoneQuantile(s3, 0.5), ccy)
@@ -250,8 +265,10 @@ func computeZone(ticker string, points []PricePoint, divs []DividendEvent) (mode
 		z.Verdict = models.ZoneVerdictWorks
 	}
 
-	// 가격 매력 = 과거에 싸게 산 날이 평소보다 1년 뒤 몇 %p 더 벌었나(±30 으로 자름) × 지금 싼 정도(0~1).
-	// 보유 156종목 백테스트(2018년 말~2025년 매달, 1년 뒤 총수익)에서 종목을 고르는 힘이 가장 일관된 조합이었다 (싼 정도만·배당률 위치는 힘이 없었다).
+	// 가격 매력 = (과거에 싸게 산 날이 평소보다 1년 뒤 몇 %p 더 벌었나 − 5%p) ÷ 25%p (0~1) × 지금 싼 정도(0~100).
+	// 보유 156종목 백테스트(2018년 말~2025년)에서 '추가 수익 × 싼 정도'가 종목을 고르는 힘이 가장 일관됐고(싼 정도만·배당률 위치는 힘이 없었다),
+	// 보유·거래했던 167종목 2000~2025년(각 시점에서 직전 10년만 보고)으로 넓혀 보니 추가 수익이 5%p 미만인 종목은 싸게 사도 평소보다 나았던 적이 없어
+	// 5%p 부터 셈한다 — 매달 앞 7개의 1년 뒤가 그달 중앙값보다 +4.0 → +4.4%p, 순위 상관이 네 시기 모두 같거나 나아졌다.
 	pos := z.Pos1y
 	if z.Years >= 1.5 {
 		pos = (z.Pos1y + z.Pos3y) / 2
@@ -259,17 +276,47 @@ func computeZone(ticker string, points []PricePoint, divs []DividendEvent) (mode
 	if z.CheapDays >= zoneMinCheapDays {
 		edge := math.Max(-zoneEdgeCap, math.Min(zoneEdgeCap, z.CheapAvg-z.AllAvg))
 		z.Expect = round2(edge * (100 - pos) / 100)
+		z.Score = zoneScore(edge, pos)
 	}
-	z.Score = math.Round(clamp01(z.Expect/zoneEdgeCap)*1000) / 10
+	z.Judge = zoneJudge(z)
 	z.Formula = zoneFormula
 	return z, true
 }
 
-// zoneEdgeCap: 가격 매력 만점이 되는 과거 추가 수익 (%p) — 이보다 큰 값은 몇 종목(레버리지 ETF 등)에 쏠려 잘라 낸다
-const zoneEdgeCap = 30.0
+const (
+	// zoneEdgeCap: 가격 매력 만점이 되는 과거 추가 수익 (%p) — 이보다 큰 값은 몇 종목(레버리지 ETF 등)에 쏠려 잘라 낸다
+	zoneEdgeCap = 30.0
+	// zoneEdgeMin: 가격 매력이 생기기 시작하는 과거 추가 수익 (%p) — 이보다 작은 차이는 과거에 효과가 없었다
+	zoneEdgeMin = 5.0
+	// 판별 기준 — 보유·거래했던 167종목 2000~2025년 매달, 싼 편일 때 1년 뒤 총수익을 그달 중앙값과 비교 (네 시기 ~2012·2013~17·2018~21·2022~ 모두 같은 방향)
+	zoneGoodEdge    = 10.0  // 좋은 가격: 과거 추가 수익 +10%p 이상 → 중앙 +3.6%p · 이긴 비율 55%
+	zoneCrashDrop   = -40.0 // 크게 빠진 가격: 1년 고점 대비 −40% 이하이고
+	zoneCrashVolMin = 36.0  // 변동성이 연 36~80% → 중앙 +13.4%p · 63% (그보다 잔잔한 종목은 반등하지 않았고, 더 거친 레버리지 ETF 등은 시기마다 갈렸다)
+	zoneCrashVolMax = 80.0  // 그 밖의 싼 편(싼 편 · 주의) → 중앙 −5.3%p · 39%. 3년 하위 10% 라는 것만으로는 −1.8%p · 47%
+)
 
-// zoneFormula: 가격 매력 공식 버전 (1: 싼 정도·배당률 위치, 2: 과거 추가 수익 × 싼 정도)
-const zoneFormula = 2
+// zoneScore: 가격 매력 0~100 — 과거 추가 수익(%p)이 5%p 부터 30%p 까지 0~1, 지금 가격 위치(pos, 0 = 가장 쌈)로 싼 정도를 곱한다
+func zoneScore(edge, pos float64) float64 {
+	return math.Round(clamp01((edge-zoneEdgeMin)/(zoneEdgeCap-zoneEdgeMin))*(100-pos)*10) / 10
+}
+
+// zoneFormula: 가격 매력 공식 버전 (1: 싼 정도·배당률 위치, 2: 과거 추가 수익 × 싼 정도, 3: 추가 수익 5%p 부터 · 판별)
+const zoneFormula = 3
+
+// zoneJudge: 싼 편(3년 하위 20%)일 때 실제로 좋은 가격인지 — 좋은 가격 · 크게 빠진 가격 · 싼 편·주의 (싸지 않으면 빈 값).
+// 크게 빠진 가격은 점수에 넣지 않는다 — 상장폐지된 종목이 표본에 없어 반등이 부풀려졌을 수 있고 폭락장 직후에 몰려 있다.
+func zoneJudge(z models.PriceZone) string {
+	switch {
+	case !z.InZone():
+		return ""
+	case z.CheapDays >= zoneMinCheapDays && z.CheapAvg-z.AllAvg >= zoneGoodEdge:
+		return models.ZoneJudgeGood
+	case z.FromHigh <= zoneCrashDrop && z.Vol >= zoneCrashVolMin && z.Vol < zoneCrashVolMax:
+		return models.ZoneJudgeCrash
+	default:
+		return models.ZoneJudgeCaution
+	}
+}
 
 // ttmDelta: (from, to] 에 배당락이 있는 주당 배당 합
 func ttmDelta(ds []DividendEvent, from, to int64) float64 {
@@ -503,22 +550,22 @@ func (s *PriceZoneService) GetAsset(assetID uint) (*PriceZoneDetail, error) {
 
 // ZoneAlertMessage: 알림 문구
 func ZoneAlertMessage(z models.PriceZone) string {
-	what := "좋은 가격"
+	what := "싼 편"
 	line := z.Good
 	if z.Level == models.ZoneLevelGreat {
-		what, line = "아주 좋은 가격", z.Great
+		what, line = "아주 싼 편", z.Great
 	}
-	msg := fmt.Sprintf("%s에 들어왔어요 · %s (%s 이하, 1년 중 하위 %.0f%%) · 과거 이만큼 쌌을 때 1년 뒤 평균 %+.1f%%",
-		what, holdingMoney(z.Price, z.Currency), holdingMoney(line, z.Currency), z.Pos1y, z.CheapAvg)
+	msg := fmt.Sprintf("좋은 가격에 들어왔어요 · %s (3년 중 %s %s 이하, 1년 중 하위 %.0f%%) · 과거 이만큼 쌌을 때 1년 뒤 평균 %+.1f%% (평소 %+.1f%%)",
+		holdingMoney(z.Price, z.Currency), what, holdingMoney(line, z.Currency), z.Pos1y, z.CheapAvg, z.AllAvg)
 	if z.Falling {
 		msg += " · 아직 내려가는 중"
 	}
 	return msg
 }
 
-// Alerts: 오늘 기록이 좋은 가격대에 새로 들어온 종목을 한 번 알린다 (신호 점검 때 함께 돈다).
-//   - 과거에 싸게 사서 통했던 종목만 (사례가 적거나 안 통했으면 알리지 않는다)
-//   - 바로 전 기록이 가격대 밖이었을 때만 (처음 계산한 종목은 알리지 않는다), 7일 안에 알렸으면 건너뛴다
+// Alerts: 오늘 기록이 싼 편에 새로 들어왔고 좋은 가격으로 판별된 종목을 한 번 알린다 (신호 점검 때 함께 돈다).
+//   - 좋은 가격(과거에 싸게 산 날이 평소보다 +10%p 이상)만 — 크게 빠진 가격·싼 편·주의는 알리지 않는다
+//   - 바로 전 기록이 싼 편 밖이었을 때만 (처음 계산한 종목은 알리지 않는다), 7일 안에 알렸으면 건너뛴다
 func (s *PriceZoneService) Alerts(enabled bool, now time.Time) ([]models.SignalEvent, error) {
 	today := todayKST(now)
 	var rows []models.PriceZone
@@ -528,7 +575,7 @@ func (s *PriceZoneService) Alerts(enabled bool, now time.Time) ([]models.SignalE
 	quiet := now.In(kst).AddDate(0, 0, -zoneAlertQuiet).Format(dateLayout)
 	var created []models.SignalEvent
 	for _, z := range rows {
-		if !z.InZone() || z.Verdict != models.ZoneVerdictWorks {
+		if !z.InZone() || z.Judge != models.ZoneJudgeGood {
 			continue
 		}
 		var prev []models.PriceZone

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { TodayRow } from '../../types/models';
 import { fmtCcy } from '../../utils/fx';
-import { ZONE_LEVEL, pickTitle } from './TodayCard';
+import { pickTitle, zoneTag } from './TodayCard';
 
 /**
  * 보유 종목 순위 — 위 추천 카드와 같은 오늘 점수. 추천에서 뺀 종목은 이유를 보여 준다. 누르면 신호 상세.
@@ -66,7 +66,7 @@ export default function RankingList({ rows, onOpen, accountId }: { rows: TodayRo
       <div className="divide-y divide-white/[0.05]">
         {shown.map((r) => {
           const t = pickTitle(r);
-          const lv = r.has_zone && r.level ? ZONE_LEVEL[r.level as keyof typeof ZONE_LEVEL] : null;
+          const lv = r.has_zone ? zoneTag(r) : null;
           const held = accountId ? r.held?.find((h) => h.account_id === accountId) : undefined;
           return (
             <button
@@ -82,11 +82,11 @@ export default function RankingList({ rows, onOpen, accountId }: { rows: TodayRo
                   {r.pick ? <span className="shrink-0 rounded border border-mint-400/40 px-1 text-[10px] font-medium text-mint-300">{accountId ? '이 계좌' : '추천'} · {r.pick}위</span> : null}
                 </span>
                 <span className="num block truncate text-[11px] text-zinc-500">
-                  {r.has_zone && r.expect > 0 && <span className="text-emerald-300 sm:hidden">기대 +{r.expect.toFixed(1)}%p · </span>}
+                  {r.has_zone && r.expect > 0 && r.parts.price > 0 && !r.price_neutral && <span className="text-emerald-300 sm:hidden">기대 +{r.expect.toFixed(1)}%p · </span>}
                   {r.price_neutral && <span className="sm:hidden">가격 매력 중간값 · </span>}
                   {held ? `보유 ${qtyText(held.qty, r.ticker)}${r.global_rank ? ` · 전체 ${r.global_rank}위` : ''} · ` : ''}
                   {fmtCcy(r.price, r.currency)}
-                  {r.has_zone ? ` · 1년 하위 ${Math.round(r.pos_1y)}% · 좋은 가격 ${fmtCcy(r.good, r.currency)}` : ' · 주가 이력 부족'}
+                  {r.has_zone ? ` · 1년 하위 ${Math.round(r.pos_1y)}% · 싼 편 ${fmtCcy(r.good, r.currency)} 이하` : ' · 주가 이력 부족'}
                 </span>
               </span>
               <span className="flex items-center gap-2 sm:col-auto">
@@ -98,20 +98,26 @@ export default function RankingList({ rows, onOpen, accountId }: { rows: TodayRo
                 </span>
               </span>
               <span
-                className={`num hidden text-right text-[12.5px] sm:block ${r.expect > 0 ? 'text-emerald-300' : 'text-zinc-500'}`}
+                className={`num hidden text-right text-[12.5px] sm:block ${r.expect > 0 && r.parts.price > 0 ? 'text-emerald-300' : 'text-zinc-500'}`}
                 title={
                   r.price_neutral
                     ? r.has_zone
                       ? '싸게 산 사례가 적어(1년 하위 20%였던 날 40일 미만) 가격 매력을 보유 종목 중간값으로 매겼어요'
                       : '가격대 기록이 없어(상장 1년 미만이거나 아직 계산 전) 가격 매력을 보유 종목 중간값으로 매겼어요'
-                    : undefined
+                    : r.has_zone && r.expect > 0 && r.parts.price === 0
+                      ? '과거에 싸게 산 날이 평소보다 더 번 정도가 5%p 미만이라 가격 매력은 0 이에요 (그 정도 차이는 과거에 효과가 없었어요)'
+                      : undefined
                 }
               >
-                {r.price_neutral ? (r.has_zone ? '사례 적음' : '가격대 없음') : r.has_zone ? (r.expect > 0 ? `+${r.expect.toFixed(1)}%p` : r.verdict === 'trap' ? '안 통함' : '—') : '—'}
+                {r.price_neutral ? (r.has_zone ? '사례 적음' : '가격대 없음') : r.has_zone ? (r.expect !== 0 ? `${r.expect > 0 ? '+' : ''}${r.expect.toFixed(1)}%p` : '—') : '—'}
               </span>
               <span className="col-span-2 col-start-2 flex flex-wrap justify-start gap-1 sm:col-span-1 sm:col-start-auto sm:justify-end">
                 {r.excluded && <span className="badge !py-0 !text-[10.5px] border border-white/10 bg-white/[0.04] text-zinc-400">{EXCLUDED[r.excluded] ?? r.excluded}</span>}
-                {lv && !r.excluded && <span className={`badge !py-0 !text-[10.5px] ${lv.badge}`}>{lv.label}</span>}
+                {lv && !r.excluded && (
+                  <span className={`badge !py-0 !text-[10.5px] ${lv.badge}`} title={lv.title}>
+                    {lv.label}
+                  </span>
+                )}
                 {r.falling && (r.level === 'great' || r.level === 'good') && (
                   <span className="badge !py-0 !text-[10.5px] border border-white/10 text-zinc-400" title={FALLING_NOTE}>
                     내려가는 중

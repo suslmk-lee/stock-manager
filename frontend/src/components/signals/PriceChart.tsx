@@ -51,11 +51,11 @@ interface PriceChartProps {
   ticker: string;
   currency: string;
   avgPrice?: number;
-  /** 사기 좋은 가격 (이 가격 아래를 띠로 칠한다) */
+  /** 싼 편 — 3년 하위 20% (이 가격 아래를 띠로 칠한다) */
   goodPrice?: number;
 }
 
-/** 상세 패널의 1년 가격 차트: 종가, 200일선, 평단, 사기 좋은 가격대 */
+/** 상세 패널의 1년 가격 차트: 종가, 200일선, 평단, 싼 편(3년 하위 20%) 가격대 */
 export default function PriceChart({ ticker, currency, avgPrice, goodPrice }: PriceChartProps) {
   const tc = useThemeColors();
   const [series, setSeries] = useState<Point[] | null>(() => cache.get(ticker) ?? null);
@@ -124,7 +124,7 @@ export default function PriceChart({ ticker, currency, avgPrice, goodPrice }: Pr
           {!!goodPrice && (
             <span className="inline-flex items-center gap-1.5">
               <span className="h-2 w-3.5 rounded-[2px]" style={{ background: tc.zone, opacity: 0.35 }} />
-              좋은 가격
+              싼 편
             </span>
           )}
         </span>
