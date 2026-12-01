@@ -492,7 +492,7 @@ func rankToday(items []SignalItem, divRows map[uint]DivScoreRow, zones map[uint]
 		return a.Parts.Signal > b.Parts.Signal
 	})
 	rows := make([]TodayRow, 0, len(all))
-	var picks []TodayPick
+	picks := []TodayPick{} // 추천이 하나도 없어도 빈 목록으로 (null 이면 화면이 멈춘다)
 	for i := range all {
 		x := &all[i]
 		x.row.Rank = i + 1

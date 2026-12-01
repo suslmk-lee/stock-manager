@@ -121,7 +121,8 @@ export default function TodayPage() {
       const d = await apiClient.GetTodayPicks();
       lastToday = d;
       setData(d);
-      setActive((a) => (quiet && d.picks.length > 0 ? Math.min(a, d.picks.length - 1) : 0));
+      const np = d.picks?.length ?? 0; // 예전 서버는 추천이 없으면 null 을 보낸다
+      setActive((a) => (quiet && np > 0 ? Math.min(a, np - 1) : 0));
     } catch (e) {
       setError(`오늘 살 종목을 계산하지 못했습니다: ${errText(e)}`);
     } finally {
