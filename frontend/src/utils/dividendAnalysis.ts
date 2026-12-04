@@ -67,6 +67,17 @@ const parseDate = (s: string) => {
   const [y, m, d] = s.slice(0, 10).split('-').map(Number);
   return new Date(y, (m || 1) - 1, d || 1);
 };
+/**
+ * 월평균·연환산을 낼 기간 (first: 0~11 달, months: 달 수).
+ * 그 해 1월부터 — 배당을 그 해에 처음 받기 시작했으면 그 달부터 — 올해면 이번 달, 지난 해면 12월까지.
+ */
+export function dividendMonths(year: number, dates: string[], now = new Date()): { first: number; months: number } {
+  const firstYmd = dates.reduce((m, s) => (s && s.slice(0, 10) < m ? s.slice(0, 10) : m), '9999');
+  const fd = parseDate(firstYmd);
+  const first = fd.getFullYear() === year ? fd.getMonth() : 0;
+  const last = year === now.getFullYear() ? now.getMonth() : 11;
+  return { first, months: Math.max(1, last - first + 1) };
+}
 const addMonths = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth() + n, Math.min(d.getDate(), 28));
 const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const currencyOf = (d: Dividend) => (d.currency || (isKRTicker(d.asset?.ticker) ? 'KRW' : 'USD')).toUpperCase();

@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { apiClient } from '../api/client';
 import { ccyOfTicker, loadFxRates, toKRW } from '../utils/fx';
 import { costAtFor, costTimeline, type CostState } from '../utils/costBasis';
+import { dividendMonths } from '../utils/dividendAnalysis';
 import { Account, Dividend, Holding, RealizedPnL, Transaction } from '../types/models';
 import { useThemeColors } from '../appearance/AppearanceContext';
 import CardIcon from './ui/CardIcon';
@@ -45,6 +46,7 @@ export default function DividendQuickStats({ accountId, children, refreshTrigger
   const [expectedAnnualYield, setExpectedAnnualYield] = useState(0);
   const [investmentBasisLabel, setInvestmentBasisLabel] = useState('보유원가');
   const [topAssets, setTopAssets] = useState<AssetDividendStats[]>([]);
+  const [avgPeriod, setAvgPeriod] = useState({ first: 0, months: 1 });
 
   useEffect(() => {
     if (accountId > 0) {
@@ -122,15 +124,18 @@ export default function DividendQuickStats({ accountId, children, refreshTrigger
         }, 0);
       setYearlyTotal(yearlyTotal);
 
-      // 예상 연배당금(현재까지 실적을 일할 연환산)
-      const startOfYear = new Date(currentYear, 0, 1);
-      const elapsedDays = Math.max(
-        1,
-        Math.floor((now.getTime() - startOfYear.getTime()) / (1000 * 60 * 60 * 24)) + 1
-      );
+      // 월평균·예상 연배당금(일할 연환산)은 1월부터 — 배당을 올해 처음 받기 시작했으면 그 달 1일부터
+      const period = dividendMonths(currentYear, dividends.map((d) => d.date), now);
+      setAvgPeriod(period);
       const daysInYear = new Date(currentYear, 11, 31).getDate() === 31
         ? (new Date(currentYear, 1, 29).getMonth() === 1 ? 366 : 365)
         : 365;
+      const periodStart = new Date(currentYear, period.first, 1);
+      // 한 달이 안 됐으면 한 달로 본다 — 며칠 만에 연환산하면 수십 배로 부푼다
+      const elapsedDays = Math.max(
+        daysInYear / 12,
+        Math.floor((now.getTime() - periodStart.getTime()) / (1000 * 60 * 60 * 24)) + 1
+      );
       const annualizedDividend = yearlyTotal > 0 ? (yearlyTotal / elapsedDays) * daysInYear : 0;
       setExpectedAnnualDividend(annualizedDividend);
 
@@ -357,8 +362,13 @@ export default function DividendQuickStats({ accountId, children, refreshTrigger
               <p className="stat-label">월평균 배당금</p>
             </div>
             <p className="num text-2xl sm:text-3xl font-light tracking-tight text-white">
-              {formatCurrency(monthlyStats.length > 0 ? yearlyTotal / (new Date().getMonth() + 1) : 0)}
+              {formatCurrency(yearlyTotal / avgPeriod.months)}
             </p>
+            {yearlyTotal > 0 && (
+              <p className="label-mono mt-1.5">
+                {avgPeriod.first + 1}월부터 {avgPeriod.months}개월
+              </p>
+            )}
           </div>
           <div className="divider-v hidden lg:block" />
 

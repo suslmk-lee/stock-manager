@@ -4,6 +4,7 @@ import { apiClient } from '../api/client';
 import { Account, Dividend } from '../types/models';
 import { X } from 'lucide-react';
 import Portal from './ui/Portal';
+import { dividendMonths } from '../utils/dividendAnalysis';
 
 interface MonthlyData {
   [accountId: number]: {
@@ -33,6 +34,7 @@ export default function DividendYearlyOverview() {
   const [selectedAccount, setSelectedAccount] = useState<Account | null>(null);
   const [assetMonthlyData, setAssetMonthlyData] = useState<AssetMonthlyData[]>([]);
   const [modalLoading, setModalLoading] = useState(false);
+  const [avgPeriod, setAvgPeriod] = useState({ first: 0, months: 1 });
 
   useEffect(() => {
     loadData();
@@ -51,11 +53,13 @@ export default function DividendYearlyOverview() {
       const exchangeRate = rate as number;
 
       const data: MonthlyData = {};
+      const allDates: string[] = [];
 
       // 각 계좌별로 배당금 데이터 로드
       for (const account of accountsList) {
         const dividendsData = await apiClient.GetDividendsByAccount(account.id);
         const dividends = dividendsData as Dividend[];
+        dividends.forEach((d) => allDates.push(d.date));
 
         // 해당 연도의 배당금만 필터링
         const yearDividends = dividends.filter(div => {
@@ -88,6 +92,7 @@ export default function DividendYearlyOverview() {
       }
 
       setMonthlyData(data);
+      setAvgPeriod(dividendMonths(selectedYear, allDates));
     } catch (err) {
       console.error('Failed to load yearly overview:', err);
     } finally {
@@ -299,8 +304,13 @@ export default function DividendYearlyOverview() {
           <div className="md:flex-1 md:px-6">
             <p className="label-mono mb-2">월평균 배당금</p>
             <p className="num text-3xl font-light tracking-tight text-white">
-              {formatCurrency(getGrandTotal() / (new Date().getMonth() + 1))}
+              {formatCurrency(getGrandTotal() / avgPeriod.months)}
             </p>
+            {getGrandTotal() > 0 && (
+              <p className="label-mono mt-1.5">
+                {avgPeriod.first + 1}월부터 {avgPeriod.months}개월
+              </p>
+            )}
           </div>
           <div className="divider-v hidden md:block" />
           <div className="md:flex-1 md:pl-6">
