@@ -137,9 +137,10 @@ GOOGLE_SHEETS_DEBUG=false
 4. `.env` 설정:
    - `GOOGLE_SHEETS_ENABLED=true`
    - `GOOGLE_SHEETS_SPREADSHEET_ID=<스프레드시트 ID>`
-   - `GOOGLE_SHEETS_WORKSHEET=<탭 이름, 예: 2026>`
-   - `GOOGLE_SHEETS_CREDENTIALS_FILE=<서비스계정 JSON 절대경로>`  
-     (또는 `GOOGLE_SHEETS_CREDENTIALS_JSON` 사용)
+   - `GOOGLE_SHEETS_WORKSHEET=<탭 이름, 예: 2026>`  
+     (비우거나 연도(4자리)로 적으면 배당 지급일의 연도 탭(2027년 배당은 `2027` 탭)에 반영. 그 탭이 없으면 배당은 저장하고 시트에만 반영하지 않음)
+   - `GOOGLE_SHEETS_CREDENTIALS_FILE=<서비스계정 JSON 경로>`  
+     (파일 이름만 적거나 적은 경로에 파일이 없으면 설정 폴더(macOS `~/Library/Application Support/StockManager`, Windows `%AppData%\StockManager`)에서 같은 이름을 찾음 — `.env` 를 다른 PC 로 옮길 때 키 파일을 그 폴더에 두면 됨. 또는 `GOOGLE_SHEETS_CREDENTIALS_JSON` 사용)
 
 주의:
 - 연동 로직은 월 컬럼(`1월~12월`)만 업데이트합니다.
