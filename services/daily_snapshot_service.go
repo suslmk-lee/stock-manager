@@ -683,9 +683,14 @@ func (s *DailySnapshotService) repairForeignFx() error {
 				if !finite(value) || !finite(cost) {
 					continue
 				}
-				if err := tx.Model(&models.DailyPositionSnapshot{}).Where("id = ?", f.pos.ID).
-					Updates(map[string]interface{}{"fx_rate": f.rate, "value_krw": value, "cost_krw": cost}).Error; err != nil {
-					return err
+				// 앱과 서버가 동시에 고쳐도 합계에 두 번 더하지 않게 — 읽은 환율 그대로인 줄만 고치고, 고친 줄만 합계에 반영
+				res := tx.Model(&models.DailyPositionSnapshot{}).Where("id = ? AND fx_rate = ?", f.pos.ID, f.pos.FxRate).
+					Updates(map[string]interface{}{"fx_rate": f.rate, "value_krw": value, "cost_krw": cost})
+				if res.Error != nil {
+					return res.Error
+				}
+				if res.RowsAffected != 1 {
+					continue
 				}
 				dv += value - f.pos.ValueKRW
 				dc += cost - f.pos.CostKRW

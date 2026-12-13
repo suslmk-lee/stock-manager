@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"stock-manager/models"
+
+	"gorm.io/gorm"
 )
 
 const testJPY = 8.335 // ¥1 = ₩8.335
@@ -132,6 +134,37 @@ func TestRepairForeignFx(t *testing.T) {
 		if pos.FxRate != 8.3 || !dnear(pos.ValueKRW, good) {
 			t.Fatalf("%d회차 포지션 = %+v", i+1, pos)
 		}
+	}
+}
+
+// 앱과 서버가 같은 틀린 기록을 동시에 읽고 고쳐도 합계는 한 번만 고친다
+func TestRepairForeignFxConcurrent(t *testing.T) {
+	f := newDailyFixture(t)
+	jp := models.Asset{Ticker: "2621.T", Name: "미국채20년엔화헷지ETF", Type: models.AssetTypeETF}
+	f.db.Create(&jp)
+	wrongV, wrongC := 100*961*1400.0, 100*950*1400.0
+	f.db.Create(&models.DailyAssetSnapshot{Date: "2026-10-29", TotalKRW: 400000 + wrongV, CostKRW: 350000 + wrongC, LiquidKRW: wrongV, RestrictedKRW: 400000, UsdKrw: 1400})
+	f.db.Create(&models.DailyPositionSnapshot{Date: "2026-10-29", AccountID: f.accA.ID, AssetID: jp.ID, Quantity: 100, Price: 961, Currency: "JPY", FxRate: 1400, ValueKRW: wrongV, CostKRW: wrongC})
+	f.s.fxNowFor = func(c string) float64 { return map[string]float64{"JPY": testJPY}[c] }
+	f.s.fxAtFor = func(c string, fb float64) func(time.Time) float64 { return func(time.Time) float64 { return 8.3 } }
+
+	// 첫 번째가 틀린 줄을 읽은 바로 뒤에 다른 쪽이 먼저 고쳐 버린다
+	raced := false
+	f.db.Callback().Query().After("gorm:query").Register("test:race", func(db *gorm.DB) {
+		if db.Statement.Table == "daily_position_snapshots" && !raced {
+			raced = true
+			if err := f.s.repairForeignFx(); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	if err := f.s.repairForeignFx(); err != nil || !raced {
+		t.Fatal(err, raced)
+	}
+	r := f.row(t, "2026-10-29")
+	good := 100 * 961 * 8.3
+	if !dnear(r.TotalKRW, 400000+good) || !dnear(r.CostKRW, 350000+100*950*8.3) || !dnear(r.LiquidKRW, good) {
+		t.Fatalf("합계를 두 번 고쳤다: %+v", r)
 	}
 }
 
