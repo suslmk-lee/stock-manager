@@ -2,9 +2,13 @@ package database
 
 import (
 	"crypto/sha256"
+	"crypto/x509"
+	_ "embed"
 	"encoding/hex"
 	"fmt"
 	"log"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,6 +19,8 @@ import (
 	"stock-manager/models"
 
 	"github.com/glebarez/sqlite"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/joho/godotenv"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -79,6 +85,31 @@ func InitDB() error {
 }
 
 func connectPostgres() (*gorm.DB, error) {
+	db, err := OpenPostgres(&gorm.Config{
+		Logger: newGormLogger(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := configureConnectionPool(db, true); err != nil {
+		return nil, err
+	}
+	return db, nil
+}
+
+//go:embed supabase-prod-ca-2021.crt
+var supabaseRootCA []byte
+
+// OpenPostgres 는 DB_* 환경 변수로 Postgres 에 연결한다 (앱·서버·cmd/migrate 가 함께 쓴다).
+func OpenPostgres(config *gorm.Config) (*gorm.DB, error) {
+	cfg, err := postgresConnConfig()
+	if err != nil {
+		return nil, err
+	}
+	return gorm.Open(postgres.New(postgres.Config{Conn: stdlib.OpenDB(*cfg)}), config)
+}
+
+func postgresConnConfig() (*pgx.ConnConfig, error) {
 	host := os.Getenv("DB_HOST")
 	port := os.Getenv("DB_PORT")
 	user := os.Getenv("DB_USER")
@@ -102,19 +133,33 @@ func connectPostgres() (*gorm.DB, error) {
 		sslmode = "require"
 	}
 
-	dsn := fmt.Sprintf("host=%s user=%s password=%s dbname=%s port=%s sslmode=%s",
-		host, user, password, dbname, port, sslmode)
-
-	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
-		Logger: newGormLogger(),
-	})
+	q := url.Values{"sslmode": {sslmode}}
+	if rootCert := os.Getenv("DB_SSLROOTCERT"); rootCert != "" {
+		q.Set("sslrootcert", rootCert)
+	}
+	// key=value 형식은 비밀번호의 공백·따옴표·역슬래시에서 깨져 URL 로 만든다
+	dsn := (&url.URL{Scheme: "postgres", User: url.UserPassword(user, password), Host: net.JoinHostPort(host, port), Path: "/" + dbname, RawQuery: q.Encode()}).String()
+	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		return nil, err
 	}
-	if err := configureConnectionPool(db, true); err != nil {
-		return nil, err
+
+	// pgx 의 require 는 인증서를 확인하지 않는다 — Supabase 는 자체 루트 CA 로 인증서·호스트 이름까지 확인한다 (DB_SSLMODE=prefer 면 예전처럼 확인 없이)
+	lower := strings.ToLower(host)
+	if (strings.HasSuffix(lower, ".supabase.com") || strings.HasSuffix(lower, ".supabase.co")) &&
+		(sslmode == "require" || sslmode == "verify-ca" || sslmode == "verify-full") {
+		t := cfg.TLSConfig
+		if t.RootCAs == nil { // DB_SSLROOTCERT 를 주면 pgx 가 그 파일로 채워 둔다
+			t.RootCAs = x509.NewCertPool()
+			if !t.RootCAs.AppendCertsFromPEM(supabaseRootCA) {
+				return nil, fmt.Errorf("embedded Supabase root CA is invalid")
+			}
+		}
+		t.InsecureSkipVerify = false
+		t.VerifyPeerCertificate = nil
+		t.ServerName = host
 	}
-	return db, nil
+	return cfg, nil
 }
 
 func connectSQLite() (*gorm.DB, error) {

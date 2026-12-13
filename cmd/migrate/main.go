@@ -6,11 +6,11 @@ import (
 	"os"
 	"path/filepath"
 
+	"stock-manager/database"
 	"stock-manager/models"
 
 	"github.com/glebarez/sqlite"
 	"github.com/joho/godotenv"
-	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
@@ -95,33 +95,7 @@ func connectSQLite() (*gorm.DB, error) {
 }
 
 func connectPostgres() (*gorm.DB, error) {
-	host := os.Getenv("DB_HOST")
-	port := os.Getenv("DB_PORT")
-	user := os.Getenv("DB_USER")
-	password := os.Getenv("DB_PASSWORD")
-	dbname := os.Getenv("DB_NAME")
-	sslmode := os.Getenv("DB_SSLMODE")
-
-	if host == "" || password == "" {
-		return nil, fmt.Errorf("DB_HOST and DB_PASSWORD are required in .env")
-	}
-	if port == "" {
-		port = "5432"
-	}
-	if user == "" {
-		user = "postgres"
-	}
-	if dbname == "" {
-		dbname = "postgres"
-	}
-	if sslmode == "" {
-		sslmode = "require"
-	}
-
-	dsn := fmt.Sprintf("host=%s user=%s password=%s dbname=%s port=%s sslmode=%s",
-		host, user, password, dbname, port, sslmode)
-
-	return gorm.Open(postgres.Open(dsn), &gorm.Config{
+	return database.OpenPostgres(&gorm.Config{
 		Logger: logger.Default.LogMode(logger.Warn),
 	})
 }

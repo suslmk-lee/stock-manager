@@ -104,6 +104,9 @@ DB_USER=postgres.your-project-ref
 DB_PASSWORD=YOUR_PASSWORD_HERE
 DB_NAME=postgres
 DB_SSLMODE=require
+# Supabase 호스트는 내장 Supabase Root 2021 CA 로 인증서·호스트 이름까지 확인한다.
+# 다른 CA 파일: DB_SSLROOTCERT=<경로>, 확인 없이 붙어야 할 때(임시): DB_SSLMODE=prefer
+DB_SSLROOTCERT=
 DB_LOG_LEVEL=warn
 DB_SLOW_MS=1000
 DB_MAX_OPEN_CONNS=8
