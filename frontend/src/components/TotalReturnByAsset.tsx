@@ -129,7 +129,7 @@ export default function TotalReturnByAsset({ accountId, marketType = 'all', liqu
 
     // 배당(세후 실수령 = 배당금 − 세금)
     raw.dividends.forEach((d) => {
-      if (!inScope(d.account_id)) return;
+      if (!inScope(d.account_id) || !d.is_received) return; // 받을 예정인 배당은 아직 손익이 아니다
       const row = ensure(d.asset_id, d.asset?.name || '', d.asset?.ticker || '');
       // 배당 기록 통화(원화로 적은 엔화 배당 등)를 종목 통화로 맞춘다
       row.dividend += convertCcy((d.amount || 0) - (d.tax || 0), d.currency || 'KRW', row.currency, rates);

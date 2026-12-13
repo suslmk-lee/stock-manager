@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { PageActions } from './shell/PageSlots';
 import { apiClient } from '../api/client';
 import { Account } from '../types/models';
@@ -45,6 +45,7 @@ export default function PortfolioSnapshots() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [expandedMonths, setExpandedMonths] = useState<Set<string>>(new Set());
+  const latestAccount = useRef(0); // 계좌를 빨리 바꾸면 늦게 온 앞 계좌 응답이 덮어쓰지 않게
 
   useEffect(() => {
     loadInitialData();
@@ -80,12 +81,13 @@ export default function PortfolioSnapshots() {
   };
 
   const loadSnapshots = async (accountId: number) => {
+    latestAccount.current = accountId;
     try {
       const data = await apiClient.GetSnapshotsByAccount(accountId);
-      setSnapshots((data as SnapshotItem[]) || []);
+      if (latestAccount.current === accountId) setSnapshots((data as SnapshotItem[]) || []);
     } catch (err) {
       console.error('Failed to load snapshots:', err);
-      setSnapshots([]);
+      if (latestAccount.current === accountId) setSnapshots([]);
     }
   };
 
