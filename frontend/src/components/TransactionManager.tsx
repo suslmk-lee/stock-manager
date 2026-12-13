@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { PageActions } from './shell/PageSlots';
 import SplitView from './shell/SplitView';
 import { apiClient } from '../api/client';
@@ -246,13 +246,17 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
     }
   };
 
+  // 계좌를 빠르게 바꾸면 늦게 온 이전 계좌 응답이 새 계좌 화면을 덮지 않게 — 마지막 요청만 반영
+  const reloadReq = useRef(0);
   const reloadAccountData = async (accountId: number) => {
+    const req = ++reloadReq.current;
     try {
       const [txData, holdingsData, pnlData] = await Promise.all([
         apiClient.GetTransactionsByAccount(accountId),
         apiClient.GetHoldingsByAccount(accountId),
         apiClient.GetRealizedPnLByAccount(accountId),
       ]);
+      if (req !== reloadReq.current) return;
       setTransactions((txData as Transaction[]) || []);
       const loadedHoldings = (holdingsData as Holding[]) || [];
       setHoldings(loadedHoldings);
@@ -265,6 +269,7 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
       if (tickers.length > 0) {
         setPriceLoading(true);
         apiClient.GetCurrentPrices(tickers).then((res: any) => {
+          if (req !== reloadReq.current) return;
           const prices: Record<string, number> = {};
           if (res && typeof res === 'object') {
             Object.entries(res).forEach(([t, v]) => {
@@ -273,7 +278,7 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
             });
           }
           setPriceMap(prices);
-        }).catch(() => {}).finally(() => setPriceLoading(false));
+        }).catch(() => {}).finally(() => { if (req === reloadReq.current) setPriceLoading(false); });
       } else {
         setPriceMap({});
       }

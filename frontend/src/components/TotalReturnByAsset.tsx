@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { apiClient } from '../api/client';
 import { ccyFlag, ccyOfTicker, convertCcy, fmtCcy, loadFxRates, toKRW as fxToKRW, type FxRates } from '../utils/fx';
 import { Account, Holding, RealizedPnL, Dividend } from '../types/models';
@@ -38,124 +38,126 @@ const formatNumber = (n: number, fractionDigits = 0) =>
   n.toLocaleString('ko-KR', { maximumFractionDigits: fractionDigits });
 
 export default function TotalReturnByAsset({ accountId, marketType = 'all', liquidity = 'all', onSelectAsset }: TotalReturnByAssetProps) {
-  const [loading, setLoading] = useState(true);
-  const [rows, setRows] = useState<AssetRow[]>([]);
+  const [raw, setRaw] = useState<{ holdings: Holding[]; pnls: RealizedPnL[]; dividends: Dividend[]; accounts: Account[] } | null>(null);
   const [priceMap, setPriceMap] = useState<Record<string, number>>({});
   const [exchangeRate, setExchangeRate] = useState(1300);
   const [rates, setRates] = useState<FxRates>({ KRW: 1 });
+  const askedPrices = useRef(new Set<string>());
 
+  // 한 번만 받아 두고 계좌·시장·인출 필터는 화면에서 거른다
   useEffect(() => {
-    loadData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [accountId, marketType, liquidity]);
-
-  const loadData = async () => {
-    try {
-      setLoading(true);
-      const [holdingsData, pnlData, dividendsData, accountsData, rate] = await Promise.all([
-        apiClient.GetAllHoldings(),
-        apiClient.GetAllRealizedPnL(),
-        apiClient.GetAllDividends(),
-        apiClient.GetAllAccounts(),
-        apiClient.GetUSDToKRW(),
-      ]);
-
-      const holdings = (holdingsData as Holding[]) || [];
-      const pnls = (pnlData as RealizedPnL[]) || [];
-      const dividends = (dividendsData as Dividend[]) || [];
-      const accounts = (accountsData as Account[]) || [];
-      setExchangeRate(rate as number);
-      // 종목·배당 기록 통화별 원화 환율 (엔화 등)
-      const fx = await loadFxRates(
-        [...holdings.map((h) => currencyOf(h.asset?.ticker)), ...pnls.map((p) => currencyOf(p.asset?.ticker)), ...dividends.map((d) => d.currency)],
-        rate as number,
-      );
-      setRates(fx);
-
-      const accountMap = new Map(accounts.map((a) => [a.id, a]));
-      const inScope = (accId: number) => {
-        if (accountId && accId !== accountId) return false;
-        const acc = accountMap.get(accId);
-        if (marketType === 'domestic' && acc?.market_type !== 'Domestic') return false;
-        if (marketType === 'international' && acc?.market_type !== 'International') return false;
-        if (!matchesLiquidity(acc, liquidity)) return false;
-        return true;
-      };
-
-      const map = new Map<number, AssetRow>();
-      const ensure = (assetId: number, name: string, ticker: string): AssetRow => {
-        let row = map.get(assetId);
-        if (!row) {
-          row = {
-            assetId,
-            name: name || ticker || `Asset #${assetId}`,
-            ticker,
-            currency: currencyOf(ticker),
-            qty: 0,
-            costHolding: 0,
-            realized: 0,
-            costSold: 0,
-            dividend: 0,
-          };
-          map.set(assetId, row);
-        }
-        return row;
-      };
-
-      // 현재 보유 → 수량/보유원가
-      holdings.forEach((h) => {
-        if (!inScope(h.account_id)) return;
-        const row = ensure(h.asset_id, h.asset?.name || '', h.asset?.ticker || '');
-        row.qty += h.quantity || 0;
-        row.costHolding += (h.quantity || 0) * (h.average_price || 0);
-      });
-
-      // 실현 손익 → 실현손익/매도분 원가
-      pnls.forEach((p) => {
-        if (!inScope(p.account_id)) return;
-        const row = ensure(p.asset_id, p.asset?.name || '', p.asset?.ticker || '');
-        row.realized += p.profit || 0;
-        row.costSold += (p.buy_avg_price || 0) * (p.quantity || 0);
-      });
-
-      // 배당(세후 실수령 = 배당금 − 세금)
-      dividends.forEach((d) => {
-        if (!inScope(d.account_id)) return;
-        const row = ensure(d.asset_id, d.asset?.name || '', d.asset?.ticker || '');
-        // 배당 기록 통화(원화로 적은 엔화 배당 등)를 종목 통화로 맞춘다
-        row.dividend += convertCcy((d.amount || 0) - (d.tax || 0), d.currency || 'KRW', row.currency, fx);
-      });
-
-      const list = Array.from(map.values()).filter(
-        (r) => r.qty > 0 || r.realized !== 0 || r.dividend !== 0 || r.costSold > 0
-      );
-      setRows(list);
-      setLoading(false);
-
-      // 시세는 비차단으로 받아 평가손익 갱신
-      const tickers = Array.from(
-        new Set(list.filter((r) => r.qty > 0 && r.ticker).map((r) => r.ticker))
-      );
-      if (tickers.length > 0) {
-        apiClient
-          .GetCurrentPrices(tickers)
-          .then((res) => {
-            const prices = (res || {}) as Record<string, any>;
-            const m: Record<string, number> = {};
-            tickers.forEach((t) => {
-              const pd = prices[t.toUpperCase()] || prices[t];
-              const price = Number(pd?.price || 0);
-              if (price > 0) m[t] = price;
-            });
-            setPriceMap(m);
-          })
-          .catch(() => {});
+    let cancelled = false;
+    (async () => {
+      try {
+        const [holdingsData, pnlData, dividendsData, accountsData, rate] = await Promise.all([
+          apiClient.GetAllHoldings(),
+          apiClient.GetAllRealizedPnL(),
+          apiClient.GetAllDividends(),
+          apiClient.GetAllAccounts(),
+          apiClient.GetUSDToKRW(),
+        ]);
+        const holdings = (holdingsData as Holding[]) || [];
+        const pnls = (pnlData as RealizedPnL[]) || [];
+        const dividends = (dividendsData as Dividend[]) || [];
+        // 종목·배당 기록 통화별 원화 환율 (엔화 등)
+        const fx = await loadFxRates(
+          [...holdings.map((h) => currencyOf(h.asset?.ticker)), ...pnls.map((p) => currencyOf(p.asset?.ticker)), ...dividends.map((d) => d.currency)],
+          rate as number,
+        );
+        if (cancelled) return;
+        setExchangeRate(rate as number);
+        setRates(fx);
+        setRaw({ holdings, pnls, dividends, accounts: (accountsData as Account[]) || [] });
+      } catch (err) {
+        console.error('Failed to load total return:', err);
+        if (!cancelled) setRaw({ holdings: [], pnls: [], dividends: [], accounts: [] });
       }
-    } catch (err) {
-      console.error('Failed to load total return:', err);
-      setLoading(false);
-    }
-  };
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const loading = !raw;
+  const rows = useMemo<AssetRow[]>(() => {
+    if (!raw) return [];
+    const accountMap = new Map(raw.accounts.map((a) => [a.id, a]));
+    const inScope = (accId: number) => {
+      if (accountId && accId !== accountId) return false;
+      const acc = accountMap.get(accId);
+      if (marketType === 'domestic' && acc?.market_type !== 'Domestic') return false;
+      if (marketType === 'international' && acc?.market_type !== 'International') return false;
+      if (!matchesLiquidity(acc, liquidity)) return false;
+      return true;
+    };
+
+    const map = new Map<number, AssetRow>();
+    const ensure = (assetId: number, name: string, ticker: string): AssetRow => {
+      let row = map.get(assetId);
+      if (!row) {
+        row = {
+          assetId,
+          name: name || ticker || `Asset #${assetId}`,
+          ticker,
+          currency: currencyOf(ticker),
+          qty: 0,
+          costHolding: 0,
+          realized: 0,
+          costSold: 0,
+          dividend: 0,
+        };
+        map.set(assetId, row);
+      }
+      return row;
+    };
+
+    // 현재 보유 → 수량/보유원가
+    raw.holdings.forEach((h) => {
+      if (!inScope(h.account_id)) return;
+      const row = ensure(h.asset_id, h.asset?.name || '', h.asset?.ticker || '');
+      row.qty += h.quantity || 0;
+      row.costHolding += (h.quantity || 0) * (h.average_price || 0);
+    });
+
+    // 실현 손익 → 실현손익/매도분 원가
+    raw.pnls.forEach((p) => {
+      if (!inScope(p.account_id)) return;
+      const row = ensure(p.asset_id, p.asset?.name || '', p.asset?.ticker || '');
+      row.realized += p.profit || 0;
+      row.costSold += (p.buy_avg_price || 0) * (p.quantity || 0);
+    });
+
+    // 배당(세후 실수령 = 배당금 − 세금)
+    raw.dividends.forEach((d) => {
+      if (!inScope(d.account_id)) return;
+      const row = ensure(d.asset_id, d.asset?.name || '', d.asset?.ticker || '');
+      // 배당 기록 통화(원화로 적은 엔화 배당 등)를 종목 통화로 맞춘다
+      row.dividend += convertCcy((d.amount || 0) - (d.tax || 0), d.currency || 'KRW', row.currency, rates);
+    });
+
+    return Array.from(map.values()).filter((r) => r.qty > 0 || r.realized !== 0 || r.dividend !== 0 || r.costSold > 0);
+  }, [raw, rates, accountId, marketType, liquidity]);
+
+  // 시세는 비차단으로 받아 평가손익 갱신 — 아직 묻지 않은 보유 종목만
+  const heldTickers = Array.from(new Set(rows.filter((r) => r.qty > 0 && r.ticker).map((r) => r.ticker))).sort().join(',');
+  useEffect(() => {
+    const tickers = heldTickers ? heldTickers.split(',').filter((t) => !askedPrices.current.has(t)) : [];
+    if (tickers.length === 0) return;
+    tickers.forEach((t) => askedPrices.current.add(t));
+    apiClient
+      .GetCurrentPrices(tickers)
+      .then((res) => {
+        const prices = (res || {}) as Record<string, any>;
+        const m: Record<string, number> = {};
+        tickers.forEach((t) => {
+          const pd = prices[t.toUpperCase()] || prices[t];
+          const price = Number(pd?.price || 0);
+          if (price > 0) m[t] = price;
+        });
+        setPriceMap((prev) => ({ ...prev, ...m }));
+      })
+      .catch(() => tickers.forEach((t) => askedPrices.current.delete(t)));
+  }, [heldTickers]);
 
   const toKRW = (value: number, currency: string) => fxToKRW(value, currency, { ...rates, USD: exchangeRate });
 

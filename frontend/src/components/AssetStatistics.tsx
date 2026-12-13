@@ -1,7 +1,7 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { apiClient } from '../api/client';
 import { ccyOfTicker, loadFxRates, toKRW } from '../utils/fx';
-import { Asset, Account } from '../types/models';
+import { Asset, Account, CashBalance } from '../types/models';
 import { Wallet, Globe, Home, ChevronDown, ChevronUp, LineChart } from 'lucide-react';
 import TotalAssetTrendModal from './TotalAssetTrendModal';
 import { LiquidityFilter, matchesLiquidity, isRestrictedAccount, getAccountTypeMeta } from '../utils/accountType';
@@ -36,143 +36,128 @@ export default function AssetStatistics({ accountId, marketType = 'all', liquidi
   const tc = useThemeColors();
   const PALETTE = tc.palette;
   const OTHER_COLOR = tc.axis;
-  const [loading, setLoading] = useState(true);
   const [showTrend, setShowTrend] = useState(false);
-  const [totalValue, setTotalValue] = useState(0);
-  const [accountValues, setAccountValues] = useState<Map<number, number>>(new Map());
-  const [domesticValue, setDomesticValue] = useState(0);
-  const [internationalValue, setInternationalValue] = useState(0);
-  const [accounts, setAccounts] = useState<Account[]>([]);
   const [expanded, setExpanded] = useState(false);
-  const [liquidValue, setLiquidValue] = useState(0);
-  const [restrictedValue, setRestrictedValue] = useState(0);
-  const [stockValue, setStockValue] = useState(0);
-  const [cashValue, setCashValue] = useState(0);
-
+  // 보유 종목(원화 시세 곱한 것)·계좌·예수금 — 한 번만 받아 두고 필터는 아래에서 거른다
+  const [raw, setRaw] = useState<{ assets: Asset[]; accounts: Account[]; priceKRW: Map<string, number>; cash: CashBalance[]; usdKrw: number } | null>(null);
 
   useEffect(() => {
-    loadAssetValues();
-  }, [accountId, marketType, liquidity]);
+    let cancelled = false;
+    (async () => {
+      try {
+        const [assetsData, accountsData, rate, cashData] = await Promise.all([
+          apiClient.GetAllAssets(),
+          apiClient.GetAllAccounts(),
+          apiClient.GetUSDToKRW(),
+          apiClient.GetCashBalances().catch(() => null),
+        ]);
+        const assets = (assetsData as Asset[]).filter((a) => a.holdings && a.holdings.length > 0);
+        const exchangeRate = rate as number;
 
-  const loadAssetValues = async () => {
-    try {
-      setLoading(true);
-      const [assetsData, accountsData, rate, cashData] = await Promise.all([
-        apiClient.GetAllAssets(),
-        apiClient.GetAllAccounts(),
-        apiClient.GetUSDToKRW(),
-        apiClient.GetCashBalances().catch(() => null),
-      ]);
+        // 보유가 있는 자산의 티커를 모아 일괄 시세 조회 (동시 5개 제한 + 5분 캐시)
+        const tickers = Array.from(new Set(assets.map((a) => a.ticker).filter(Boolean)));
+        const batchPrices = tickers.length > 0
+          ? (await apiClient.GetCurrentPrices(tickers)) as Record<string, any>
+          : {};
 
-      const assets = assetsData as Asset[];
-      const accountsList = accountsData as Account[];
-      setAccounts(accountsList);
-      const exchangeRate = rate as number;
-
-      const assetValues: AssetValue[] = [];
-
-      // 보유가 있는 자산의 티커를 모아 일괄 시세 조회 (동시 5개 제한 + 5분 캐시)
-      const assetsWithHoldings = assets.filter((a) => a.holdings && a.holdings.length > 0);
-      const tickers = Array.from(new Set(assetsWithHoldings.map((a) => a.ticker).filter(Boolean)));
-      const batchPrices = tickers.length > 0
-        ? (await apiClient.GetCurrentPrices(tickers)) as Record<string, any>
-        : {};
-
-      // 시세 통화별 원화 환율 (달러는 앱 환율, 엔화 등은 그 통화 환율)
-      const rates = await loadFxRates(Object.values(batchPrices).map((p) => p?.currency), exchangeRate);
-      const priceInKRWOf = (ticker: string) => {
-        const pd = batchPrices[ticker.toUpperCase()] || batchPrices[ticker];
-        const price = Number(pd?.price || 0);
-        return toKRW(price, pd?.currency || ccyOfTicker(ticker), rates);
-      };
-
-      for (const asset of assetsWithHoldings) {
-        const priceInKRW = priceInKRWOf(asset.ticker);
-
-        for (const holding of asset.holdings!) {
-          const account = accountsList.find(acc => acc.id === holding.account_id);
-          if (!account) continue;
-
-          // 필터 적용
-          if (accountId && holding.account_id !== accountId) continue;
-          if (marketType === 'domestic' && account.market_type !== 'Domestic') continue;
-          if (marketType === 'international' && account.market_type !== 'International') continue;
-
-          if (!matchesLiquidity(account, liquidity)) continue;
-
-          assetValues.push({
-            ticker: asset.ticker,
-            name: asset.name,
-            quantity: holding.quantity,
-            currentPrice: priceInKRW,
-            value: priceInKRW * holding.quantity,
-            accountId: holding.account_id,
-            accountName: account.name,
-            marketType: account.market_type,
-          });
+        // 시세 통화별 원화 환율 (달러는 앱 환율, 엔화 등은 그 통화 환율)
+        const rates = await loadFxRates(Object.values(batchPrices).map((p) => p?.currency), exchangeRate);
+        const priceKRW = new Map<string, number>();
+        for (const t of tickers) {
+          const pd = batchPrices[t.toUpperCase()] || batchPrices[t];
+          priceKRW.set(t, toKRW(Number(pd?.price || 0), pd?.currency || ccyOfTicker(t), rates));
         }
+        if (!cancelled) setRaw({ assets, accounts: accountsData as Account[], priceKRW, cash: cashData?.balances ?? [], usdKrw: (cashData?.usd_krw || exchangeRate) || 0 });
+      } catch (err) {
+        console.error('Failed to load asset values:', err);
+        if (!cancelled) setRaw({ assets: [], accounts: [], priceKRW: new Map(), cash: [], usdKrw: 0 });
       }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
-      // 예수금: 계좌마다 원화 + 달러(현재 환율). 필터는 주식과 같게 적용
-      const usdKrw = (cashData?.usd_krw || (rate as number)) || 0;
-      const cashByAccount = new Map<number, number>();
-      for (const b of cashData?.balances ?? []) {
-        const account = accountsList.find((acc) => acc.id === b.account_id);
-        if (!account) continue;
-        if (accountId && b.account_id !== accountId) continue;
-        if (marketType === 'domestic' && account.market_type !== 'Domestic') continue;
-        if (marketType === 'international' && account.market_type !== 'International') continue;
-        if (!matchesLiquidity(account, liquidity)) continue;
-        const v = b.krw + b.usd * usdKrw;
-        if (v !== 0) cashByAccount.set(b.account_id, v);
+  const loading = !raw;
+  const accounts = raw?.accounts ?? [];
+  const { totalValue, accountValues, domesticValue, internationalValue, liquidValue, restrictedValue, stockValue, cashValue } = useMemo(() => {
+    const accountsList = raw?.accounts ?? [];
+    const inFilter = (account: Account) =>
+      !(accountId && account.id !== accountId) &&
+      !(marketType === 'domestic' && account.market_type !== 'Domestic') &&
+      !(marketType === 'international' && account.market_type !== 'International') &&
+      matchesLiquidity(account, liquidity);
+
+    const assetValues: AssetValue[] = [];
+    for (const asset of raw?.assets ?? []) {
+      const priceInKRW = raw!.priceKRW.get(asset.ticker) ?? 0;
+      for (const holding of asset.holdings!) {
+        const account = accountsList.find(acc => acc.id === holding.account_id);
+        if (!account || !inFilter(account)) continue;
+        assetValues.push({
+          ticker: asset.ticker,
+          name: asset.name,
+          quantity: holding.quantity,
+          currentPrice: priceInKRW,
+          value: priceInKRW * holding.quantity,
+          accountId: holding.account_id,
+          accountName: account.name,
+          marketType: account.market_type,
+        });
       }
-      const cashTotal = Array.from(cashByAccount.values()).reduce((s, v) => s + v, 0);
-
-      // 총 자산 계산 (주식 평가금 + 예수금)
-      const stockTotal = assetValues.reduce((sum, av) => sum + av.value, 0);
-      setStockValue(stockTotal);
-      setCashValue(cashTotal);
-      setTotalValue(stockTotal + cashTotal);
-
-      // 계좌별 자산 계산
-      const accountValuesMap = new Map<number, number>();
-      assetValues.forEach(av => {
-        const current = accountValuesMap.get(av.accountId) || 0;
-        accountValuesMap.set(av.accountId, current + av.value);
-      });
-      cashByAccount.forEach((v, id) => accountValuesMap.set(id, (accountValuesMap.get(id) || 0) + v));
-      setAccountValues(accountValuesMap);
-
-      // 국내/해외별 자산 계산 (예수금은 계좌의 시장 구분을 따른다)
-      const cashOf = (pred: (a: Account | undefined) => boolean) =>
-        Array.from(cashByAccount.entries()).filter(([id]) => pred(accountsList.find((a) => a.id === id))).reduce((s, [, v]) => s + v, 0);
-      const domestic = assetValues
-        .filter(av => av.marketType === 'Domestic')
-        .reduce((sum, av) => sum + av.value, 0) + cashOf((a) => a?.market_type === 'Domestic');
-      const international = assetValues
-        .filter(av => av.marketType === 'International')
-        .reduce((sum, av) => sum + av.value, 0) + cashOf((a) => a?.market_type === 'International');
-
-      // 인출 가능/제한별 자산 계산
-      let liquid = cashOf((a) => !isRestrictedAccount(a));
-      let restricted = cashOf((a) => isRestrictedAccount(a));
-      assetValues.forEach(av => {
-        const acc = accountsList.find(a => a.id === av.accountId);
-        if (isRestrictedAccount(acc)) restricted += av.value;
-        else liquid += av.value;
-      });
-      setLiquidValue(liquid);
-      setRestrictedValue(restricted);
-
-      setDomesticValue(domestic);
-      setInternationalValue(international);
-
-    } catch (err) {
-      console.error('Failed to load asset values:', err);
-    } finally {
-      setLoading(false);
     }
-  };
+
+    // 예수금: 계좌마다 원화 + 달러(현재 환율). 필터는 주식과 같게 적용
+    const cashByAccount = new Map<number, number>();
+    for (const b of raw?.cash ?? []) {
+      const account = accountsList.find((acc) => acc.id === b.account_id);
+      if (!account || !inFilter(account)) continue;
+      const v = b.krw + b.usd * raw!.usdKrw;
+      if (v !== 0) cashByAccount.set(b.account_id, v);
+    }
+    const cashTotal = Array.from(cashByAccount.values()).reduce((s, v) => s + v, 0);
+
+    // 총 자산 계산 (주식 평가금 + 예수금)
+    const stockTotal = assetValues.reduce((sum, av) => sum + av.value, 0);
+
+    // 계좌별 자산 계산
+    const accountValuesMap = new Map<number, number>();
+    assetValues.forEach(av => {
+      const current = accountValuesMap.get(av.accountId) || 0;
+      accountValuesMap.set(av.accountId, current + av.value);
+    });
+    cashByAccount.forEach((v, id) => accountValuesMap.set(id, (accountValuesMap.get(id) || 0) + v));
+
+    // 국내/해외별 자산 계산 (예수금은 계좌의 시장 구분을 따른다)
+    const cashOf = (pred: (a: Account | undefined) => boolean) =>
+      Array.from(cashByAccount.entries()).filter(([id]) => pred(accountsList.find((a) => a.id === id))).reduce((s, [, v]) => s + v, 0);
+    const domestic = assetValues
+      .filter(av => av.marketType === 'Domestic')
+      .reduce((sum, av) => sum + av.value, 0) + cashOf((a) => a?.market_type === 'Domestic');
+    const international = assetValues
+      .filter(av => av.marketType === 'International')
+      .reduce((sum, av) => sum + av.value, 0) + cashOf((a) => a?.market_type === 'International');
+
+    // 인출 가능/제한별 자산 계산
+    let liquid = cashOf((a) => !isRestrictedAccount(a));
+    let restricted = cashOf((a) => isRestrictedAccount(a));
+    assetValues.forEach(av => {
+      const acc = accountsList.find(a => a.id === av.accountId);
+      if (isRestrictedAccount(acc)) restricted += av.value;
+      else liquid += av.value;
+    });
+
+    return {
+      totalValue: stockTotal + cashTotal,
+      accountValues: accountValuesMap,
+      domesticValue: domestic,
+      internationalValue: international,
+      liquidValue: liquid,
+      restrictedValue: restricted,
+      stockValue: stockTotal,
+      cashValue: cashTotal,
+    };
+  }, [raw, accountId, marketType, liquidity]);
 
   const formatCurrency = (value: number) => {
     return `₩${value.toLocaleString('ko-KR', { maximumFractionDigits: 0 })}`;
