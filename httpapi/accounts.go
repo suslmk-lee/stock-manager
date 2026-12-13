@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"net/http"
-	"strconv"
 
 	"stock-manager/models"
 	"stock-manager/services"
@@ -23,8 +22,11 @@ func registerAccountRoutes(api *gin.RouterGroup, s *Services) {
 		})
 
 		accounts.GET("/:id", func(c *gin.Context) {
-			id, _ := strconv.ParseUint(c.Param("id"), 10, 32)
-			res, err := s.Account.GetAccount(uint(id))
+			id, ok := parseProfileID(c, "id")
+			if !ok {
+				return
+			}
+			res, err := s.Account.GetAccount(id)
 			if err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 				return
@@ -75,7 +77,10 @@ func registerAccountRoutes(api *gin.RouterGroup, s *Services) {
 		})
 
 		accounts.PUT("/:id", func(c *gin.Context) {
-			id, _ := strconv.ParseUint(c.Param("id"), 10, 32)
+			id, ok := parseProfileID(c, "id")
+			if !ok {
+				return
+			}
 			var req struct {
 				Name          string   `json:"name"`
 				Broker        string   `json:"broker"`
@@ -95,7 +100,7 @@ func registerAccountRoutes(api *gin.RouterGroup, s *Services) {
 				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 				return
 			}
-			res, err := s.Account.UpdateAccount(uint(id), services.UpdateAccountRequest{
+			res, err := s.Account.UpdateAccount(id, services.UpdateAccountRequest{
 				Name:          req.Name,
 				Broker:        req.Broker,
 				AccountNumber: req.AccountNumber,
@@ -118,8 +123,11 @@ func registerAccountRoutes(api *gin.RouterGroup, s *Services) {
 		})
 
 		accounts.DELETE("/:id", func(c *gin.Context) {
-			id, _ := strconv.ParseUint(c.Param("id"), 10, 32)
-			if err := s.Account.DeleteAccount(uint(id)); err != nil {
+			id, ok := parseProfileID(c, "id")
+			if !ok {
+				return
+			}
+			if err := s.Account.DeleteAccount(id); err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 				return
 			}
@@ -127,8 +135,11 @@ func registerAccountRoutes(api *gin.RouterGroup, s *Services) {
 		})
 
 		accounts.GET("/:id/dividends", func(c *gin.Context) {
-			id, _ := strconv.ParseUint(c.Param("id"), 10, 32)
-			res, err := s.Dividend.GetDividendsByAccount(uint(id))
+			id, ok := parseProfileID(c, "id")
+			if !ok {
+				return
+			}
+			res, err := s.Dividend.GetDividendsByAccount(id)
 			if err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 				return
@@ -137,8 +148,11 @@ func registerAccountRoutes(api *gin.RouterGroup, s *Services) {
 		})
 
 		accounts.GET("/:id/holdings", func(c *gin.Context) {
-			id, _ := strconv.ParseUint(c.Param("id"), 10, 32)
-			res, err := s.Holding.GetHoldingsByAccount(uint(id))
+			id, ok := parseProfileID(c, "id")
+			if !ok {
+				return
+			}
+			res, err := s.Holding.GetHoldingsByAccount(id)
 			if err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 				return
@@ -147,8 +161,11 @@ func registerAccountRoutes(api *gin.RouterGroup, s *Services) {
 		})
 
 		accounts.GET("/:id/transactions", func(c *gin.Context) {
-			id, _ := strconv.ParseUint(c.Param("id"), 10, 32)
-			res, err := s.Transaction.GetTransactionsByAccount(uint(id))
+			id, ok := parseProfileID(c, "id")
+			if !ok {
+				return
+			}
+			res, err := s.Transaction.GetTransactionsByAccount(id)
 			if err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 				return

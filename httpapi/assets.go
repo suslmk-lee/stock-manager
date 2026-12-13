@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"net/http"
-	"strconv"
 
 	"stock-manager/models"
 	"stock-manager/services"
@@ -65,7 +64,10 @@ func registerAssetRoutes(api *gin.RouterGroup, s *Services) {
 		})
 
 		assets.PUT("/:id", func(c *gin.Context) {
-			id, _ := strconv.ParseUint(c.Param("id"), 10, 32)
+			id, ok := parseProfileID(c, "id")
+			if !ok {
+				return
+			}
 			var req struct {
 				Name    string `json:"name"`
 				Type    string `json:"type"`
@@ -76,7 +78,7 @@ func registerAssetRoutes(api *gin.RouterGroup, s *Services) {
 				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 				return
 			}
-			res, err := s.Asset.UpdateAsset(uint(id), services.UpdateAssetRequest{
+			res, err := s.Asset.UpdateAsset(id, services.UpdateAssetRequest{
 				Name:    req.Name,
 				Type:    models.AssetType(req.Type),
 				Sector:  req.Sector,
@@ -90,8 +92,11 @@ func registerAssetRoutes(api *gin.RouterGroup, s *Services) {
 		})
 
 		assets.DELETE("/:id", func(c *gin.Context) {
-			id, _ := strconv.ParseUint(c.Param("id"), 10, 32)
-			if err := s.Asset.DeleteAsset(uint(id)); err != nil {
+			id, ok := parseProfileID(c, "id")
+			if !ok {
+				return
+			}
+			if err := s.Asset.DeleteAsset(id); err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 				return
 			}
@@ -99,8 +104,11 @@ func registerAssetRoutes(api *gin.RouterGroup, s *Services) {
 		})
 
 		assets.GET("/:id/transactions", func(c *gin.Context) {
-			id, _ := strconv.ParseUint(c.Param("id"), 10, 32)
-			res, err := s.Transaction.GetTransactionsByAsset(uint(id))
+			id, ok := parseProfileID(c, "id")
+			if !ok {
+				return
+			}
+			res, err := s.Transaction.GetTransactionsByAsset(id)
 			if err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 				return

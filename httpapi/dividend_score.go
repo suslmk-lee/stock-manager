@@ -55,7 +55,7 @@ func registerDividendScoreRoutes(api *gin.RouterGroup, s *Services) {
 			fail(c, err)
 			return
 		}
-		c.Status(http.StatusNoContent)
+		c.JSON(http.StatusOK, gin.H{"ok": true}) // 웹은 응답을 늘 JSON 으로 읽는다 (빈 204 면 실패)
 	})
 
 	api.GET("/dividend-score/settings", func(c *gin.Context) {

@@ -55,7 +55,10 @@ func registerDividendRoutes(api *gin.RouterGroup, s *Services) {
 		})
 
 		dividends.PUT("/:id", func(c *gin.Context) {
-			id, _ := strconv.ParseUint(c.Param("id"), 10, 32)
+			id, ok := parseProfileID(c, "id")
+			if !ok {
+				return
+			}
 			var req struct {
 				AccountID  uint    `json:"account_id"`
 				AssetID    uint    `json:"asset_id"`
@@ -75,7 +78,7 @@ func registerDividendRoutes(api *gin.RouterGroup, s *Services) {
 				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid date format"})
 				return
 			}
-			res, err := s.Dividend.UpdateDividend(uint(id), services.CreateDividendRequest{
+			res, err := s.Dividend.UpdateDividend(id, services.CreateDividendRequest{
 				AccountID:  req.AccountID,
 				AssetID:    req.AssetID,
 				Date:       parsedDate,
@@ -98,8 +101,11 @@ func registerDividendRoutes(api *gin.RouterGroup, s *Services) {
 		})
 
 		dividends.DELETE("/:id", func(c *gin.Context) {
-			id, _ := strconv.ParseUint(c.Param("id"), 10, 32)
-			if err := s.Dividend.DeleteDividend(uint(id)); err != nil {
+			id, ok := parseProfileID(c, "id")
+			if !ok {
+				return
+			}
+			if err := s.Dividend.DeleteDividend(id); err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 				return
 			}
@@ -128,7 +134,10 @@ func registerDividendRoutes(api *gin.RouterGroup, s *Services) {
 		})
 
 		dividends.GET("/monthly/account/:accountId", func(c *gin.Context) {
-			accountId, _ := strconv.ParseUint(c.Param("accountId"), 10, 32)
+			accountId, ok := parseProfileID(c, "accountId")
+			if !ok {
+				return
+			}
 			startDate := c.Query("startDate")
 			endDate := c.Query("endDate")
 			start, err := ParseDate(startDate)
@@ -141,7 +150,7 @@ func registerDividendRoutes(api *gin.RouterGroup, s *Services) {
 				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid endDate"})
 				return
 			}
-			res, err := s.Dividend.GetMonthlyDividendsByAccount(uint(accountId), start, end)
+			res, err := s.Dividend.GetMonthlyDividendsByAccount(accountId, start, end)
 			if err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 				return

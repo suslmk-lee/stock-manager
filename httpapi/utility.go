@@ -161,8 +161,11 @@ func registerUtilityRoutes(api *gin.RouterGroup, s *Services) {
 	})
 
 	api.GET("/snapshots/account/:id", func(c *gin.Context) {
-		id, _ := strconv.Atoi(c.Param("id"))
-		res, err := s.Snapshot.GetSnapshotsByAccount(uint(id))
+		id, ok := parseProfileID(c, "id")
+		if !ok {
+			return
+		}
+		res, err := s.Snapshot.GetSnapshotsByAccount(id)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
@@ -171,8 +174,11 @@ func registerUtilityRoutes(api *gin.RouterGroup, s *Services) {
 	})
 
 	api.GET("/snapshots/account/:id/monthly", func(c *gin.Context) {
-		id, _ := strconv.Atoi(c.Param("id"))
-		res, err := s.Snapshot.GetMonthlyTotalByAccount(uint(id))
+		id, ok := parseProfileID(c, "id")
+		if !ok {
+			return
+		}
+		res, err := s.Snapshot.GetMonthlyTotalByAccount(id)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
@@ -181,8 +187,11 @@ func registerUtilityRoutes(api *gin.RouterGroup, s *Services) {
 	})
 
 	api.GET("/snapshots/asset/:id", func(c *gin.Context) {
-		id, _ := strconv.Atoi(c.Param("id"))
-		res, err := s.Snapshot.GetSnapshotsByAsset(uint(id))
+		id, ok := parseProfileID(c, "id")
+		if !ok {
+			return
+		}
+		res, err := s.Snapshot.GetSnapshotsByAsset(id)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
@@ -203,8 +212,11 @@ func registerUtilityRoutes(api *gin.RouterGroup, s *Services) {
 	})
 
 	api.GET("/realized-pnl/account/:id", func(c *gin.Context) {
-		id, _ := strconv.Atoi(c.Param("id"))
-		res, err := s.RealizedPnL.GetByAccount(uint(id))
+		id, ok := parseProfileID(c, "id")
+		if !ok {
+			return
+		}
+		res, err := s.RealizedPnL.GetByAccount(id)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
@@ -213,8 +225,11 @@ func registerUtilityRoutes(api *gin.RouterGroup, s *Services) {
 	})
 
 	api.GET("/realized-pnl/asset/:id", func(c *gin.Context) {
-		id, _ := strconv.Atoi(c.Param("id"))
-		res, err := s.RealizedPnL.GetByAsset(uint(id))
+		id, ok := parseProfileID(c, "id")
+		if !ok {
+			return
+		}
+		res, err := s.RealizedPnL.GetByAsset(id)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
