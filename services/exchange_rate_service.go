@@ -40,7 +40,7 @@ func (s *ExchangeRateService) GetUSDToKRW() (float64, error) {
 
 	fetch := s.fetch
 	if fetch == nil {
-		fetch = s.fetchFromExchangeRateAPI
+		fetch = s.fetchDefault
 	}
 	rate, err := fetch()
 	s.cacheMutex.Lock()
@@ -56,6 +56,18 @@ func (s *ExchangeRateService) GetUSDToKRW() (float64, error) {
 		return last, nil
 	}
 	return 0, fmt.Errorf("USD/KRW 환율 조회 실패: %w", err)
+}
+
+// fetchDefault: exchangerate-api 가 안 되면 야후 환율(USDKRW=X)로 — 서버를 막 켰을 때 한쪽이 막혀도 화면이 환율 오류로 멈추지 않게
+func (s *ExchangeRateService) fetchDefault() (float64, error) {
+	rate, err := s.fetchFromExchangeRateAPI()
+	if err == nil {
+		return rate, nil
+	}
+	if r := NewTickerService().FxRateNow("USD"); r > 1 {
+		return r, nil
+	}
+	return 0, err
 }
 
 func (s *ExchangeRateService) fetchFromExchangeRateAPI() (float64, error) {
