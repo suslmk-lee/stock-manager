@@ -4,6 +4,7 @@ package updater
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -44,6 +45,11 @@ func (u *Updater) Install(ctx context.Context, pid int, progress func(Progress))
 	if err != nil {
 		return err
 	}
+	// 릴리스는 늘 <exe>.sha256 을 함께 올린다 — 없으면 바꿔치기된 파일일 수 있어 설치하지 않는다
+	cs := PickChecksum(rel.Assets, asset.Name)
+	if cs == nil {
+		return errors.New("이 릴리스에 체크섬 파일(.sha256)이 없어 자동 설치를 하지 않습니다. 릴리스 페이지에서 내려받으세요")
+	}
 
 	// 1) 같은 드라이브에 내려받기 (이름 바꾸기가 한 번에 끝나도록)
 	tmp := filepath.Join(dir, fmt.Sprintf("%s.update-%s.tmp", filepath.Base(target), unsafeNameRe.ReplaceAllString(rel.Tag, "_")))
@@ -57,17 +63,15 @@ func (u *Updater) Install(ctx context.Context, pid int, progress func(Progress))
 		return err
 	}
 
-	// 2) 확인: 크기·MZ 헤더·(있으면) SHA-256
+	// 2) 확인: 크기·MZ 헤더·SHA-256
 	progress(Progress{Phase: "verify", Percent: 100})
-	sha := ""
-	if cs := PickChecksum(rel.Assets, asset.Name); cs != nil {
-		body, err := u.fetchText(ctx, cs.URL)
-		if err != nil {
-			return err
-		}
-		if sha, err = parseChecksum(body, asset.Name); err != nil {
-			return err
-		}
+	body, err := u.fetchText(ctx, cs.URL)
+	if err != nil {
+		return err
+	}
+	sha, err := parseChecksum(body, asset.Name)
+	if err != nil {
+		return err
 	}
 	if err := verifyDownloaded(tmp, asset.Size, sha); err != nil {
 		return err

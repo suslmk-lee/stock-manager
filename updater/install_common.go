@@ -51,7 +51,7 @@ func isSHA256Hex(s string) bool {
 	return err == nil
 }
 
-// verifyDownloaded 는 내려받은 실행 파일을 확인한다: 크기(size>0 일 때), "MZ" 헤더, SHA-256(sha 가 비어 있지 않을 때).
+// verifyDownloaded 는 내려받은 실행 파일을 확인한다: 크기(size>0 일 때), "MZ" 헤더, SHA-256(없으면 실패).
 func verifyDownloaded(path string, size int64, sha string) error {
 	f, err := os.Open(path)
 	if err != nil {
@@ -70,7 +70,7 @@ func verifyDownloaded(path string, size int64, sha string) error {
 		return errors.New("내려받은 파일이 실행 파일(exe)이 아닙니다")
 	}
 	if strings.TrimSpace(sha) == "" {
-		return nil
+		return errors.New("릴리스의 체크섬이 없어 내려받은 파일을 확인할 수 없습니다")
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return err

@@ -98,8 +98,8 @@ func TestVerifyDownloaded(t *testing.T) {
 	if err := verifyDownloaded(p, int64(len(body)), strings.ToUpper(good)); err != nil {
 		t.Fatalf("대문자 해시: %v", err)
 	}
-	if err := verifyDownloaded(p, int64(len(body)), ""); err != nil {
-		t.Fatalf("체크섬 없이: %v", err)
+	if err := verifyDownloaded(p, int64(len(body)), ""); err == nil {
+		t.Fatal("체크섬이 없으면 실패해야 한다")
 	}
 	if err := verifyDownloaded(p, int64(len(body))+1, good); err == nil {
 		t.Fatal("크기 불일치는 실패해야 한다")
