@@ -1003,8 +1003,8 @@ func (s *AccumulationService) processRuns(runs []*planRun, fxAt func(time.Time) 
 			upd["cash_short_from"] = r.p.CashShortFrom
 		}
 		if len(upd) > 0 {
-			// 다른 곳(서버/앱)이 이미 더 앞까지 처리했으면 늦게 끝난 이쪽이 되돌리지 않는다
-			s.db.Model(&models.AccumulationPlan{}).Where("id = ? AND COALESCE(processed_through, '') < ?", r.p.ID, r.processed).Updates(upd)
+			// 다른 곳(서버/앱)이 이쪽보다 더 앞까지 처리했을 때만 건너뛴다 (이쪽 날짜 = 이번에 처리한 날, 안 나아갔으면 읽어 온 날)
+			s.db.Model(&models.AccumulationPlan{}).Where("id = ? AND COALESCE(processed_through, '') <= ?", r.p.ID, r.p.ProcessedThrough).Updates(upd)
 		}
 	}
 }

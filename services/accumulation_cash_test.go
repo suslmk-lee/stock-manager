@@ -253,3 +253,21 @@ func TestAccumulationConcurrentRun(t *testing.T) {
 		t.Fatalf("processed %q short %q, want 2026-11-12 · 빈칸", p.ProcessedThrough, p.CashShortFrom)
 	}
 }
+
+// 처리한 날짜가 나아가지 않고 예수금 부족 표시만 바뀐 실행도 그 표시를 남긴다
+func TestAccumulationPersistsCashShortWithoutAdvance(t *testing.T) {
+	f := newAccFixture(t)
+	a := f.asset(t, "SCHD")
+	plan := models.AccumulationPlan{AccountID: f.acc.ID, AssetID: a.ID, Amount: 50, AmountCurrency: "USD", Schedule: "daily", Status: models.PlanStatusActive,
+		AutoFrom: "2026-11-09", ProcessedThrough: "2026-11-10"}
+	if err := f.db.Create(&plan).Error; err != nil {
+		t.Fatal(err)
+	}
+	plan.CashShortFrom = "2026-11-10"
+	f.svc.processRuns([]*planRun{{p: &plan, from: firstPending(&plan)}}, nil, f.now, &AccumulationRunResult{}, nil)
+	var p models.AccumulationPlan
+	f.db.First(&p, plan.ID)
+	if p.CashShortFrom != "2026-11-10" || p.ProcessedThrough != "2026-11-10" {
+		t.Fatalf("short %q processed %q, want 2026-11-10 · 2026-11-10", p.CashShortFrom, p.ProcessedThrough)
+	}
+}
