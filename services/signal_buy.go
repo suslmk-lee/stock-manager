@@ -64,7 +64,7 @@ func applyLastBuy(item *SignalItem, txns []SignalTxnInput, price float64, now ti
 		return
 	}
 	item.hasLastBuy = true
-	item.LastBuyDate = last.Date.In(time.FixedZone("KST", kstOffsetSec)).Format("2006-01-02")
+	item.LastBuyDate = last.Date.In(kst).Format("2006-01-02")
 	item.LastBuyPrice = last.Price
 	days := int(kstDayIndex(now) - kstDayIndex(last.Date))
 	if days < 0 {

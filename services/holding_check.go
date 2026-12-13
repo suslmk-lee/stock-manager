@@ -65,13 +65,6 @@ func holdingAmountTol(ccy string) float64 {
 	return 0.03
 }
 
-func roundMinor(v float64, ccy string) float64 {
-	if ccy == "KRW" || ccy == "JPY" {
-		return math.Round(v)
-	}
-	return math.Round(v*100) / 100
-}
-
 // judgeHolding: 세후 금액 net·주당 배당 dps 로 본 수량을 앱 수량 app 과 비교한다.
 // parts: 합친 기록 수 (온주·소수점 배당처럼 세금을 따로 떼면 반올림 차이도 그만큼).
 // canGross 면 세전 금액으로 기록했는지도 본다 (세율이 정해진 계좌에서 세금 칸 없이 기록한 것).
@@ -87,7 +80,7 @@ func judgeHolding(net, dps, app, lo, hi float64, canGross bool, ccy string, part
 	}
 	if canGross && hi > 0 {
 		if qG := net / dps; math.Abs(app-qG) <= tol/dps+0.005*app {
-			return models.HoldingCheckGross, qG, roundMinor(net*(1-hi), ccy)
+			return models.HoldingCheckGross, qG, priceRound(net*(1-hi), ccy)
 		}
 	}
 	if app < qLo {

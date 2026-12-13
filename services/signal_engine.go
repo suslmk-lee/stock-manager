@@ -521,7 +521,7 @@ func computeSignalMetrics(in SignalAssetInput, usdKRW float64, now time.Time, ct
 		since, _ := firstBuyDate(lots) // 거래 정보가 없으면 zero -> 조회된 전체 구간
 		peak, peakDate := peakCloseSince(in.History, since, now)
 		if in.Price >= peak { // 오늘 현재가도 고점 후보
-			peak, peakDate = in.Price, now.In(time.FixedZone("KST", kstOffsetSec)).Format("2006-01-02")
+			peak, peakDate = in.Price, now.In(kst).Format("2006-01-02")
 		}
 		if peak > 0 {
 			item.PeakPrice, item.PeakDate = peak, peakDate
