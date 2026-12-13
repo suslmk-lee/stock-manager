@@ -653,6 +653,12 @@ func (s *SignalService) buildSignalReportNow() (*SignalReport, error) {
 		list = append(list, *inputs[id])
 	}
 	report := BuildSignalReport(list, usdKRW, now, ctx)
+	// 일봉·펀더멘털을 이번에 못 받은 종목 — 잠깐 끊긴 데이터로 신호가 바뀌었다 돌아오며 알림이 되풀이되지 않게 (펀드는 앱 기준가라 빼고)
+	for i := range report.Items {
+		it := &report.Items[i]
+		k := strings.ToUpper(it.Ticker)
+		it.dataGap = !IsFundTicker(k) && (histories[k] == nil || (s.fund != nil && funds[k] == nil))
+	}
 	sanitizeSignalReport(&report)
 	return &report, nil
 }

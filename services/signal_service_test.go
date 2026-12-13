@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"testing"
+	"time"
 
 	"stock-manager/models"
 
@@ -170,5 +171,52 @@ func TestValidateSignalRuleStage2(t *testing.T) {
 	if err := ValidateSignalRule(&def); err != nil || def.FromHighEnabled || def.BelowMAEnabled || def.AboveMAEnabled || def.DividendCutEnabled ||
 		!def.TaxHarvestEnabled || !def.FxHistorical || def.RuleVersion != models.SignalRuleVersion || !def.MinSellQtyEnabled || def.MinSellQty != 1 {
 		t.Errorf("default %v %+v", err, def)
+	}
+}
+
+// 신호 리포트: 달러 환율 조회가 실패하면 받아 둔 환율 일봉의 마지막 종가로 평가하고(1300 이 아니라),
+// 이번에 일봉을 못 받은 종목은 데이터 공백으로 표시한다 (신호 상태를 저장하지 않게)
+func TestBuildSignalReportFxFallbackAndDataGap(t *testing.T) {
+	db := newSignalTestDB(t)
+	if err := db.AutoMigrate(&models.Account{}, &models.Transaction{}, &models.Dividend{}, &models.RealizedPnL{}); err != nil {
+		t.Fatal(err)
+	}
+	acc := models.Account{Name: "위탁", AccountType: models.AccountTypeGeneral}
+	db.Create(&acc)
+	for i, tk := range []string{"AAPL", "MSFT"} {
+		a := models.Asset{Ticker: tk, Name: tk}
+		db.Create(&a)
+		db.Create(&models.Holding{AccountID: acc.ID, AssetID: a.ID, Quantity: float64(i + 1), AveragePrice: 100})
+	}
+	day := time.Now().Add(-24 * time.Hour).Unix()
+	tk := NewTickerService()
+	tk.setCache("AAPL", &CurrentPrice{Price: 150, Currency: "USD"})
+	tk.setCache("MSFT", &CurrentPrice{Price: 150, Currency: "USD"})
+	tk.divEvCache.fetch = func(string) ([]DividendEvent, error) { return nil, nil }
+	tk.histCache2.fetch = func(sym, _, _ string) (*PriceHistory, error) {
+		switch sym {
+		case "KRW=X":
+			return &PriceHistory{Points: []PricePoint{{Time: day - 86400, Close: 1400}, {Time: day, Close: 1450}}}, nil
+		case "AAPL":
+			return &PriceHistory{Points: []PricePoint{{Time: day, Close: 150}}}, nil
+		}
+		return nil, errors.New("down") // MSFT 일봉은 이번에 못 받음
+	}
+	ex := NewExchangeRateService()
+	ex.fetch = func() (float64, error) { return 0, errors.New("down") }
+	r, err := NewSignalService(db, tk, ex).buildSignalReportNow()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.USDKRW != 1450 {
+		t.Fatalf("환율 = %v (환율 일봉의 마지막 종가여야 함)", r.USDKRW)
+	}
+	for _, it := range r.Items {
+		if it.dataGap != (it.Ticker == "MSFT") {
+			t.Fatalf("%s 데이터 공백 = %v", it.Ticker, it.dataGap)
+		}
+		if it.Ticker == "AAPL" && it.MarketValueKRW != 150*1450 {
+			t.Fatalf("AAPL 평가 = %v", it.MarketValueKRW)
+		}
 	}
 }

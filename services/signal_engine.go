@@ -157,6 +157,8 @@ type SignalItem struct {
 
 	trend TrendMetrics // 하회 후 반등 판단 지표 (JSON 제외)
 
+	dataGap bool // 이번 점검에서 일봉·펀더멘털을 받지 못함 — 신호 상태를 저장하지 않는다 (JSON 제외)
+
 	hasLastBuy bool // 마지막 매수 거래 존재 여부 (DaysSinceLastBuy 0 과 구분)
 
 	// 주당 배당 추세 (세전, 종목 통화)
