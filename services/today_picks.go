@@ -571,6 +571,8 @@ func pickAccount(it SignalItem, accounts map[uint]models.Account, balances map[u
 		needKRW = it.CurrentPrice // 제안이 없으면 1주
 		if assetCcy == "USD" && fx > 0 {
 			needKRW *= fx
+		} else if !isKRW(assetCcy) && it.Quantity > 0 {
+			needKRW = it.MarketValueKRW / it.Quantity // 엔화 등은 엔진이 원화로 바꾼 1주 값
 		}
 	}
 	var best *TodayAccount

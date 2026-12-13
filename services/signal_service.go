@@ -23,10 +23,10 @@ type ErrSignalNotFound struct{ Msg string }
 func (e *ErrSignalNotFound) Error() string { return e.Msg }
 
 type SignalService struct {
-	db       *gorm.DB
-	ticker   *TickerService
-	exchange *ExchangeRateService
-	fund     *FundamentalsService // PER/PBR (nil 이면 없음)
+	db        *gorm.DB
+	ticker    *TickerService
+	exchange  *ExchangeRateService
+	fund      *FundamentalsService // PER/PBR (nil 이면 없음)
 	valuation *ValuationService    // 월말 PER/PBR 이력 (nil 이면 평균 대비 지표 없음)
 
 	fundPersist sync.WaitGroup // 비동기 펀더멘털 저장 (테스트에서 대기용)
@@ -612,6 +612,25 @@ func (s *SignalService) buildSignalReportNow() (*SignalReport, error) {
 		in.Fundamentals = funds[strings.ToUpper(in.Ticker)]
 		in.Valuation = vals[strings.ToUpper(in.Ticker)]
 	}
+	// 달러·원화 밖 통화(엔화 등)의 원화 환율 — 쓰이는 통화마다 한 번씩
+	rates := map[string]float64{}
+	needRate := func(cur, ticker string) {
+		if c := ResolveCurrency(cur, ticker); c != "KRW" && c != "USD" {
+			if _, ok := rates[c]; !ok {
+				rates[c] = s.ticker.FxRateNow(c)
+			}
+		}
+	}
+	for _, id := range order {
+		in := inputs[id]
+		needRate(in.PriceCurrency, in.Ticker)
+		for _, d := range in.Dividends {
+			needRate(d.Currency, in.Ticker)
+		}
+	}
+	for _, p := range taxPnls { // 보유 종목의 실현손익도 여기 들어 있다
+		needRate(p.Currency, p.Ticker)
+	}
 	if len(funds) > 0 {
 		saveTickers := make(map[uint]string, len(order))
 		for _, id := range order {
@@ -621,12 +640,12 @@ func (s *SignalService) buildSignalReportNow() (*SignalReport, error) {
 		go s.persistFundamentals(kstDateString(now), saveTickers, funds)
 	}
 
-	ctx := SignalContext{FxAt: NewFxLookup(fxHist, usdKRW), FxOK: fxHist != nil && len(fxHist.Points) > 0}
+	ctx := SignalContext{FxAt: NewFxLookup(fxHist, usdKRW), FxOK: fxHist != nil && len(fxHist.Points) > 0, Rates: rates}
 	month := defProf.Rule.TaxHarvestFromMonth
 	if month < 1 || month > 12 {
 		month = defaultTaxHarvestMonth
 	}
-	tax := ComputeOverseasTax(taxPnls, ctx.FxAt, now, month)
+	tax := ComputeOverseasTax(taxPnls, ctx.FxAt, rates, now, month)
 	ctx.Tax = &tax
 
 	list := make([]SignalAssetInput, 0, len(order))

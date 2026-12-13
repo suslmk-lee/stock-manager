@@ -211,6 +211,8 @@ type SignalContext struct {
 	FxAt func(time.Time) float64 // 날짜별 USD/KRW. nil 이면 환율 이력 없음
 	FxOK bool                    // 환율 이력이 실제로 로드됐는가
 	Tax  *TaxSummary
+	// Rates: 달러·원화가 아닌 통화(엔화 등) 1단위의 지금 원화 값. 없거나 0 이면 원화로 바꿀 수 없다.
+	Rates map[string]float64
 }
 
 // ---- 엔진 입력 (DB/네트워크와 무관한 순수 데이터) ----
@@ -259,10 +261,10 @@ type SignalAssetInput struct {
 	PnLs          []SignalPnLInput
 	Dividends     []SignalDividendInput
 	Txns          []SignalTxnInput
-	Fundamentals  *Fundamentals   // PER/PBR 등. nil 이면 없음
+	Fundamentals  *Fundamentals    // PER/PBR 등. nil 이면 없음
 	Valuation     *ValuationSeries // 월말 PER/PBR 이력. nil 이면 평균 대비 지표 없음
-	History       []PricePoint    // 일봉 종가 (종목 통화). 비어 있으면 추세 지표 없음
-	DivEvents     []DividendEvent // 시장(Yahoo) 주당배당 이벤트. 비어 있으면 사용자 배당 기록으로 대체
+	History       []PricePoint     // 일봉 종가 (종목 통화). 비어 있으면 추세 지표 없음
+	DivEvents     []DividendEvent  // 시장(Yahoo) 주당배당 이벤트. 비어 있으면 사용자 배당 기록으로 대체
 	Rule          models.SignalRuleConfig
 	RuleSource    string // "asset" | "profile" | "default"
 	Sector        string
@@ -273,13 +275,7 @@ type SignalAssetInput struct {
 }
 
 // CurrencyForTicker 는 통화 정보가 없을 때 티커 접미사로 통화를 추정한다.
-func CurrencyForTicker(ticker string) string {
-	t := strings.ToUpper(ticker)
-	if strings.HasSuffix(t, ".KS") || strings.HasSuffix(t, ".KQ") {
-		return "KRW"
-	}
-	return "USD"
-}
+func CurrencyForTicker(ticker string) string { return tickerCurrency(ticker) }
 
 // ResolveCurrency 는 기록된 통화와 티커로 금액의 실제 통화를 정한다.
 // 국내 상장(.KS/.KQ) 종목은 기록된 통화와 관계없이 원화로 본다. 과거에 계좌 통화(USD)로
@@ -289,18 +285,26 @@ func ResolveCurrency(currency, ticker string) string {
 	if CurrencyForTicker(ticker) == "KRW" {
 		return "KRW"
 	}
-	c := strings.ToUpper(strings.TrimSpace(currency))
+	c := strings.TrimSpace(currency)
 	if c == "" {
 		return CurrencyForTicker(ticker)
 	}
-	return c
+	if isUSD(c) || isKRW(c) {
+		return strings.ToUpper(c)
+	}
+	return c // 펜스(GBp)처럼 대소문자로 단위가 갈리는 통화가 있어 그대로 둔다
 }
 
-func toKRW(amount float64, currency, ticker string, usdKRW float64) float64 {
-	if ResolveCurrency(currency, ticker) == "USD" {
+// toKRW: 달러는 usdKRW, 그 밖의 외화는 rates 로 바꾼다 (환율을 모르면 0)
+func toKRW(amount float64, currency, ticker string, usdKRW float64, rates map[string]float64) float64 {
+	switch c := ResolveCurrency(currency, ticker); c {
+	case "KRW":
+		return amount
+	case "USD":
 		return amount * usdKRW
+	default:
+		return amount * rates[c]
 	}
-	return amount
 }
 
 func safeDiv(a, b float64) float64 {
@@ -397,9 +401,9 @@ func computeSignalMetrics(in SignalAssetInput, usdKRW float64, now time.Time, ct
 		return SignalItem{}, false
 	}
 
-	priceCur := strings.ToUpper(strings.TrimSpace(in.PriceCurrency))
-	if priceCur == "" {
-		priceCur = CurrencyForTicker(in.Ticker)
+	priceCur := ResolveCurrency(in.PriceCurrency, in.Ticker)
+	if toKRW(1, priceCur, in.Ticker, usdKRW, ctx.Rates) <= 0 {
+		in.Price = 0 // 원화로 못 바꾸면 시세 없음으로 — 0원으로 평가해 비중 미달 매수가 뜨지 않게
 	}
 
 	item := SignalItem{
@@ -421,7 +425,7 @@ func computeSignalMetrics(in SignalAssetInput, usdKRW float64, now time.Time, ct
 		item.RuleSource = "default"
 	}
 
-	costHoldingKRW := toKRW(costHolding, priceCur, in.Ticker, usdKRW)
+	costHoldingKRW := toKRW(costHolding, priceCur, in.Ticker, usdKRW, ctx.Rates)
 
 	allRestricted := len(in.Holdings) > 0
 	for _, h := range in.Holdings {
@@ -437,19 +441,19 @@ func computeSignalMetrics(in SignalAssetInput, usdKRW float64, now time.Time, ct
 			Restricted:     restricted,
 			Quantity:       h.Quantity,
 			AvgPrice:       h.AvgPrice,
-			MarketValueKRW: toKRW(h.Quantity*in.Price, priceCur, in.Ticker, usdKRW),
+			MarketValueKRW: toKRW(h.Quantity*in.Price, priceCur, in.Ticker, usdKRW, ctx.Rates),
 		})
 	}
 	item.RestrictedOnly = allRestricted
 
 	var realizedKRW, costSoldKRW, dividendsKRW, div12mKRW float64
 	for _, p := range in.PnLs {
-		realizedKRW += toKRW(p.Profit, p.Currency, in.Ticker, usdKRW)
-		costSoldKRW += toKRW(p.BuyAvgPrice*p.Quantity, p.Currency, in.Ticker, usdKRW)
+		realizedKRW += toKRW(p.Profit, p.Currency, in.Ticker, usdKRW, ctx.Rates)
+		costSoldKRW += toKRW(p.BuyAvgPrice*p.Quantity, p.Currency, in.Ticker, usdKRW, ctx.Rates)
 	}
 	cutoff := now.AddDate(0, 0, -365)
 	for _, d := range in.Dividends {
-		net := toKRW(d.Amount-d.Tax, d.Currency, in.Ticker, usdKRW)
+		net := toKRW(d.Amount-d.Tax, d.Currency, in.Ticker, usdKRW, ctx.Rates)
 		dividendsKRW += net
 		if !d.Date.Before(cutoff) && !d.Date.After(now) {
 			div12mKRW += net
@@ -494,7 +498,7 @@ func computeSignalMetrics(in SignalAssetInput, usdKRW float64, now time.Time, ct
 	}
 
 	item.CurrentPrice = in.Price
-	item.MarketValueKRW = toKRW(qty*in.Price, priceCur, in.Ticker, usdKRW)
+	item.MarketValueKRW = toKRW(qty*in.Price, priceCur, in.Ticker, usdKRW, ctx.Rates)
 	unrealizedKRW := item.MarketValueKRW - costHoldingKRW
 	item.CostKRW = costHoldingKRW + costSoldKRW
 	item.TotalReturnKRW = unrealizedKRW + realizedKRW + dividendsKRW
@@ -552,15 +556,15 @@ func computeSignalMetrics(in SignalAssetInput, usdKRW float64, now time.Time, ct
 
 	computeFxMetrics(&item, in, priceCur, usdKRW, ctx)
 
-	// 양도세 힌트: 해외상장(USD) 종목의 일반계좌 평가손익 기준
+	// 양도세 힌트: 해외상장 종목의 일반계좌 평가손익 기준
 	if ctx.Tax != nil && in.Rule.TaxHarvestEnabled {
 		var generalUnrealizedKRW float64
 		for _, h := range in.Holdings {
 			if h.AccountType == models.AccountTypeGeneral {
-				generalUnrealizedKRW += toKRW(h.Quantity*(in.Price-h.AvgPrice), priceCur, in.Ticker, usdKRW)
+				generalUnrealizedKRW += toKRW(h.Quantity*(in.Price-h.AvgPrice), priceCur, in.Ticker, usdKRW, ctx.Rates)
 			}
 		}
-		item.TaxHint = TaxHintFor(*ctx.Tax, priceCur == "USD", generalUnrealizedKRW)
+		item.TaxHint = TaxHintFor(*ctx.Tax, priceCur != "KRW", generalUnrealizedKRW)
 	}
 	return item, true
 }

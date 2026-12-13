@@ -34,7 +34,8 @@ type TaxSummary struct {
 }
 
 // ComputeOverseasTax 는 now(KST) 연도의 일반계좌 해외상장 종목 실현손익으로 양도세를 추정한다.
-func ComputeOverseasTax(pnls []TaxPnL, fxAt func(time.Time) float64, now time.Time, fromMonth int) TaxSummary {
+// 달러는 매도일 환율(fxAt), 그 밖의 외화는 지금 환율(rates)로 바꾼다.
+func ComputeOverseasTax(pnls []TaxPnL, fxAt func(time.Time) float64, rates map[string]float64, now time.Time, fromMonth int) TaxSummary {
 	nk := now.In(kst)
 	s := TaxSummary{
 		Year:          nk.Year(),
@@ -46,10 +47,15 @@ func ComputeOverseasTax(pnls []TaxPnL, fxAt func(time.Time) float64, now time.Ti
 			continue
 		}
 		// 국내 상장 종목은 기록된 통화가 USD 여도 해외주식이 아니다 (ResolveCurrency 참고)
-		if ResolveCurrency(p.Currency, p.Ticker) != "USD" {
+		c := ResolveCurrency(p.Currency, p.Ticker)
+		if c == "KRW" {
 			continue
 		}
-		krw := p.ProfitLocal * fxAt(p.Date)
+		rate := rates[c]
+		if c == "USD" {
+			rate = fxAt(p.Date)
+		}
+		krw := p.ProfitLocal * rate
 		if krw >= 0 {
 			s.RealizedGainKRW += krw
 		} else {

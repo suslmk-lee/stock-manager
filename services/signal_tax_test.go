@@ -61,7 +61,7 @@ func TestComputeOverseasTax(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			s := ComputeOverseasTax(tc.pnls, tc.fx, tc.now, tc.from)
+			s := ComputeOverseasTax(tc.pnls, tc.fx, nil, tc.now, tc.from)
 			eq := func(a, b float64) bool { return math.Abs(a-b) < 1e-6 }
 			if !eq(s.RealizedGainKRW, tc.gain) || !eq(s.RealizedLossKRW, tc.loss) || !eq(s.NetKRW, tc.net) ||
 				!eq(s.RemainingKRW, tc.rem) || !eq(s.EstimatedTaxKRW, tc.tax) || s.Count != tc.count ||
@@ -70,10 +70,10 @@ func TestComputeOverseasTax(t *testing.T) {
 			}
 		})
 	}
-	if s := ComputeOverseasTax(nil, fx1300, kd(2026, 12, 31, 23), 10); s.Year != 2026 {
+	if s := ComputeOverseasTax(nil, fx1300, nil, kd(2026, 12, 31, 23), 10); s.Year != 2026 {
 		t.Errorf("year %d", s.Year)
 	}
-	if s := ComputeOverseasTax(nil, fx1300, time.Date(2026, 12, 31, 15, 30, 0, 0, time.UTC), 10); s.Year != 2027 {
+	if s := ComputeOverseasTax(nil, fx1300, nil, time.Date(2026, 12, 31, 15, 30, 0, 0, time.UTC), 10); s.Year != 2027 {
 		t.Errorf("KST year %d", s.Year)
 	}
 }
@@ -123,5 +123,15 @@ func TestFormatTaxKRW(t *testing.T) {
 		if got := formatTaxKRW(in); got != want {
 			t.Errorf("%v: got %s want %s", in, got, want)
 		}
+	}
+}
+
+// 도쿄 상장(엔화) 실현이익도 해외주식 양도세에 넣는다 — 엔화는 지금 엔화 환율로
+func TestComputeOverseasTaxIncludesJPY(t *testing.T) {
+	G := models.AccountTypeGeneral
+	pnls := []TaxPnL{{kd(2026, 3, 1, 10), 100_000, "JPY", "2621.T", G}, {kd(2026, 3, 2, 10), 1000, "USD", "AAPL", G}}
+	s := ComputeOverseasTax(pnls, fx1300, map[string]float64{"JPY": 9.3}, kd(2026, 11, 1, 10), 10)
+	if math.Abs(s.RealizedGainKRW-(930_000+1_300_000)) > 1e-6 || s.Count != 2 {
+		t.Fatalf("엔화 이익이 빠짐: %+v", s)
 	}
 }
