@@ -196,21 +196,20 @@ func (s *DividendScoreService) loadAssetsOf(since time.Time, withPrices bool, on
 	if err := s.db.Where("quantity > 0").Find(&holdings).Error; err != nil {
 		return nil, err
 	}
-	var txs []models.Transaction
-	if err := s.db.Find(&txs).Error; err != nil {
-		return nil, err
-	}
 	ids := map[uint]bool{}
 	for _, h := range holdings {
 		ids[h.AssetID] = true
 	}
-	for _, t := range txs {
-		if !t.Date.Before(since) {
-			ids[t.AssetID] = true
-		}
-	}
 	if only != 0 {
 		ids = map[uint]bool{only: true}
+	} else {
+		var recent []uint
+		if err := s.db.Model(&models.Transaction{}).Where("date >= ?", since).Distinct("asset_id").Pluck("asset_id", &recent).Error; err != nil {
+			return nil, err
+		}
+		for _, id := range recent {
+			ids[id] = true
+		}
 	}
 	if len(ids) == 0 {
 		return map[uint]*divScoreAsset{}, nil
@@ -221,6 +220,10 @@ func (s *DividendScoreService) loadAssetsOf(since time.Time, withPrices bool, on
 	}
 	var assets []models.Asset
 	if err := s.db.Unscoped().Where("id IN ?", idList).Find(&assets).Error; err != nil {
+		return nil, err
+	}
+	var txs []models.Transaction
+	if err := s.db.Where("asset_id IN ?", idList).Find(&txs).Error; err != nil {
 		return nil, err
 	}
 	var divs []models.Dividend
@@ -316,19 +319,20 @@ func (s *DividendScoreService) loadAssetsOf(since time.Time, withPrices bool, on
 // 예전 공식(divScoreFormula 보다 낮은 버전)으로 저장된 기록은 같은 달·종목을 새 공식으로 다시 계산한다 ('추정' 여부는 그대로).
 func (s *DividendScoreService) ensureMonths(window []string) error {
 	current := monthKeyKST(s.clock())
+	// 있는지·공식 버전만 본다 (지표 JSON 까지 12달치를 매번 읽지 않게) — 다시 계산할 기록만 아래에서 전부 읽는다
 	var existing []models.DividendScoreSnapshot
-	if err := s.db.Where("month IN ?", window).Find(&existing).Error; err != nil {
+	if err := s.db.Select("id", "month", "asset_id", "formula").Where("month IN ?", window).Find(&existing).Error; err != nil {
 		return err
 	}
 	have := map[string]map[uint]bool{}
-	var stale []models.DividendScoreSnapshot
+	var staleIDs []uint
 	for _, e := range existing {
 		if have[e.Month] == nil {
 			have[e.Month] = map[uint]bool{}
 		}
 		have[e.Month][e.AssetID] = true
 		if e.Formula < divScoreFormula {
-			stale = append(stale, e)
+			staleIDs = append(staleIDs, e.ID)
 		}
 	}
 	var missing []string
@@ -353,7 +357,7 @@ func (s *DividendScoreService) ensureMonths(window []string) error {
 			needCurrent = true
 		}
 	}
-	if len(missing) == 0 && !needCurrent && len(stale) == 0 {
+	if len(missing) == 0 && !needCurrent && len(staleIDs) == 0 {
 		return nil
 	}
 
@@ -399,7 +403,11 @@ func (s *DividendScoreService) ensureMonths(window []string) error {
 			})
 		}
 	}
-	if len(stale) > 0 {
+	if len(staleIDs) > 0 {
+		var stale []models.DividendScoreSnapshot
+		if err := s.db.Where("id IN ?", staleIDs).Find(&stale).Error; err != nil {
+			return err
+		}
 		if err := s.upgradeFormula(stale, assets); err != nil {
 			return err
 		}
