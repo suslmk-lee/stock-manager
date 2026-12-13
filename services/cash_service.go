@@ -3,6 +3,7 @@ package services
 import (
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"sort"
 	"strings"
@@ -80,7 +81,7 @@ func (s *CashService) fxLookupFor(ccy string) func(time.Time) float64 {
 	case s.fxFor != nil:
 		return s.fxFor(ccy)
 	case s.ticker != nil:
-		return s.ticker.FxLookupFor(ccy, 0)
+		return s.ticker.FxLookupFor(ccy, s.ticker.FxRateNow(ccy)) // 일별 환율을 못 받으면 지금 환율로
 	}
 	return nil
 }
@@ -583,7 +584,9 @@ func (s *CashService) GetBalances() ([]CashBalance, float64, error) {
 	for i := range accounts {
 		flows, err := recs.flowsOf(s, &accounts[i])
 		if err != nil {
-			return nil, 0, err
+			// 한 계좌(엔화 환율을 못 받는 등) 때문에 모든 계좌의 예수금이 안 보이지 않게 — 그 계좌만 뺀다 (Timelines 와 같이)
+			log.Printf("[Cash] %s 예수금 계산 실패: %v", accounts[i].Name, err)
+			continue
 		}
 		out = append(out, balanceOf(accounts[i].ID, flows, fx, today))
 	}

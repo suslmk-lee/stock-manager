@@ -98,10 +98,16 @@ func (s *PortfolioSnapshotService) recordSnapshot(year, month int) error {
 			// 시세 실패: 가장 최근 월 스냅샷 가격 이월 (일별 스냅샷과 같게). 그것도 없으면 이번 달은 다음에 다시 — 0원이 한 달로 굳지 않게
 			var last models.PortfolioSnapshot
 			if err := s.db.Where("asset_id = ? AND price > 0", h.AssetID).Order("year DESC, month DESC").Limit(1).Find(&last).Error; err != nil || last.Price <= 0 {
-				return fmt.Errorf("%s 시세를 받지 못해 %d-%02d 스냅샷을 미룹니다", ticker, year, month)
+				if len(priceMap) == 0 { // 시세 조회가 통째로 실패 — 이번 달은 다음에 다시
+					return fmt.Errorf("%s 시세를 받지 못해 %d-%02d 스냅샷을 미룹니다", ticker, year, month)
+				}
+				// 한 번도 시세를 못 받은 종목(야후에 없는 종목 등) 하나 때문에 그 달 전체를 못 남기지 않게 — 이 종목만 0
+				log.Printf("[Snapshot] 시세 없음 %s: 0 으로 기록", ticker)
+				price, currency = 0, "KRW"
+			} else {
+				price, currency = last.Price, last.Currency
+				log.Printf("[Snapshot] 시세 조회 실패 %s: 이월 가격 %.4f 사용", ticker, price)
 			}
-			price, currency = last.Price, last.Currency
-			log.Printf("[Snapshot] 시세 조회 실패 %s: 이월 가격 %.4f 사용", ticker, price)
 		}
 
 		marketValue := h.Quantity * price

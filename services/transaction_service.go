@@ -242,16 +242,19 @@ func (s *TransactionService) reverseTxEffect(tx *gorm.DB, txn *models.Transactio
 		qty -= txn.Quantity
 		totalCost -= txn.Price*txn.Quantity + txn.Fee
 	case models.TransactionTypeSell:
-		// 매도는 평단가를 바꾸지 않으므로 매도 뒤 평단가 = 매도 때 평단가. 다 팔아 남은 게 없을 때만 실현손익의 평단가로
-		buyAvg := 0.0
-		if qty > 1e-9 {
-			buyAvg = totalCost / qty
-		} else {
-			var pnl models.RealizedPnL
-			if err := tx.Where("transaction_id = ?", txn.ID).First(&pnl).Error; err != nil {
-				return 0, 0, fmt.Errorf("매도(%s)를 되돌릴 평단가를 알 수 없습니다: %w", dayString(txn.Date), err)
+		// 기록된 실현손익의 평단가로 되돌린다 (더하기라 순서와 상관없이 정확 — 예전에 날짜 순서와 다르게 쌓인 기록도).
+		// 실현손익이 없는 옛 매도만, 매도는 평단가를 바꾸지 않으므로 지금 평단가로
+		var pnl models.RealizedPnL
+		pErr := tx.Where("transaction_id = ?", txn.ID).First(&pnl).Error
+		if pErr != nil && !errors.Is(pErr, gorm.ErrRecordNotFound) {
+			return 0, 0, fmt.Errorf("failed to query realized pnl: %w", pErr)
+		}
+		buyAvg := pnl.BuyAvgPrice
+		if pErr != nil {
+			if qty <= 1e-9 {
+				return 0, 0, fmt.Errorf("매도(%s)를 되돌릴 평단가를 알 수 없습니다", dayString(txn.Date))
 			}
-			buyAvg = pnl.BuyAvgPrice
+			buyAvg = totalCost / qty
 		}
 		qty += txn.Quantity
 		totalCost += buyAvg * txn.Quantity

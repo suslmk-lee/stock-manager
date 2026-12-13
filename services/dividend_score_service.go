@@ -46,6 +46,7 @@ type DividendScoreService struct {
 	// 이번 달 배당이 없다고 확인한 보유 종목 (달이 바뀌면 비운다)
 	skipMonth string
 	skip      map[uint]bool
+	retryAt   time.Time // 이번 달 종가·배당 이력을 못 받은 종목이 있었으면, 지난 달이 다 있을 때 이때까지는 다시 받지 않는다 (화면을 열 때마다 받지 않게)
 
 	// 시험용 주입 (nil 이면 실제 조회)
 	now         func() time.Time
@@ -349,7 +350,7 @@ func (s *DividendScoreService) ensureMonths(window []string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.skipMonth != current {
-		s.skipMonth, s.skip = current, map[uint]bool{}
+		s.skipMonth, s.skip, s.retryAt = current, map[uint]bool{}, time.Time{}
 	}
 	needCurrent := false
 	for _, id := range heldIDs {
@@ -358,6 +359,9 @@ func (s *DividendScoreService) ensureMonths(window []string) error {
 		}
 	}
 	if len(missing) == 0 && !needCurrent && len(staleIDs) == 0 {
+		return nil
+	}
+	if len(staleIDs) == 0 && (len(missing) == 0 || (len(missing) == 1 && missing[0] == current)) && time.Now().Before(s.retryAt) {
 		return nil
 	}
 
@@ -371,6 +375,7 @@ func (s *DividendScoreService) ensureMonths(window []string) error {
 		todo = append(todo, current) // 이번 달 기록은 있지만 빠진 보유 종목만 더한다
 	}
 	var rows []models.DividendScoreSnapshot
+	s.retryAt = time.Time{} // 이번에 이번 달 종목을 못 받으면 아래에서 다시 정한다
 	for _, month := range todo {
 		start, ok := monthStartKST(month)
 		if !ok {
@@ -387,6 +392,9 @@ func (s *DividendScoreService) ensureMonths(window []string) error {
 			}
 			// 종가나 시장 배당 이력을 이번에 못 받았으면 저장하지 않는다 — 한 번 저장한 달은 다시 계산하지 않아 실패가 한 달 내내 남는다
 			if tk := strings.ToUpper(strings.TrimSpace(a.asset.Ticker)); !IsFundTicker(tk) && (len(a.closes) == 0 || (len(a.market) == 0 && !s.eventsKnown(tk))) {
+				if month == current {
+					s.retryAt = time.Now().Add(time.Hour)
+				}
 				continue
 			}
 			m, p, ok := computeDivScore(a.events, a.closes, asOf, a.source)

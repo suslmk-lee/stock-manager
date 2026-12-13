@@ -242,3 +242,26 @@ func TestEditBeforeLegacySellOutFails(t *testing.T) {
 		t.Fatal("want error")
 	}
 }
+
+// 예전 코드가 날짜 순서와 다르게 쌓은 기록 (뒤에 끼워 넣은 2월 매수가 3월 매도 뒤 보유에만 더해짐)도
+// 고칠 때 매도를 기록된 평단가로 되돌려 1월 상태에서 다시 쌓는다
+func TestEditOutOfOrderLegacyBackdatedBuy(t *testing.T) {
+	f := newTxFixture(t, "USD", "AAPL")
+	f.trade(t, models.TransactionTypeBuy, "2026-01-05", 100, 10)
+	sell := f.trade(t, models.TransactionTypeSell, "2026-03-05", 150, 10) // 평단 100, 손익 +500
+	feb := models.Transaction{AccountID: f.acc.ID, AssetID: f.asset.ID, Type: models.TransactionTypeBuy, Date: accDay("2026-02-05"), Price: 200, Quantity: 10}
+	if err := f.db.Create(&feb).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Create(&models.Holding{AccountID: f.acc.ID, AssetID: f.asset.ID, Quantity: 10, AveragePrice: 200}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.UpdateTransaction(feb.ID, CreateTransactionRequest{AccountID: f.acc.ID, AssetID: f.asset.ID, Type: models.TransactionTypeBuy, Date: feb.Date, Price: 200, Quantity: 10, Notes: "메모만"}); err != nil {
+		t.Fatal(err)
+	}
+	qty, avg, _ := f.holding(t)
+	p := f.pnl(t, sell.ID)
+	if qty != 10 || avg != 150 || p.BuyAvgPrice != 150 || p.Profit != 0 {
+		t.Fatalf("holding %.2f@%.2f, sell avg %.2f profit %.2f — want 10@150, avg 150, profit 0", qty, avg, p.BuyAvgPrice, p.Profit)
+	}
+}

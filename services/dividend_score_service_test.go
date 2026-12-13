@@ -357,4 +357,18 @@ func TestDividendScoreSkipsFailedFetch(t *testing.T) {
 	if err := svc.ensureMonths(window); err != nil || rows() != 12 {
 		t.Fatalf("다시 받으면 저장돼야 함: %d %v", rows(), err)
 	}
+
+	// 지난 달은 다 있고 이번 달만 못 받았으면, 화면을 열 때마다 다시 받지 않고 한 시간 뒤에 다시
+	current := svc.clock().In(kst).Format("2006-01")
+	db.Where("month = ?", current).Delete(&models.DividendScoreSnapshot{})
+	calls := 0
+	svc.fetchHist = func([]string) map[string]*PriceHistory { calls++; return map[string]*PriceHistory{} }
+	for i := 0; i < 3; i++ {
+		if err := svc.ensureMonths(window); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls != 1 || rows() != 11 {
+		t.Fatalf("이번 달 종가 실패 뒤 다시 받은 횟수 = %d (1 이어야 함), 기록 %d", calls, rows())
+	}
 }

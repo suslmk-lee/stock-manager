@@ -52,4 +52,15 @@ func TestMonthlySnapshotCarriesLastPrice(t *testing.T) {
 	if n != 0 {
 		t.Fatalf("2027-01 기록 = %d (없어야 함)", n)
 	}
+
+	// 다른 종목 시세는 받았는데 한 종목만 한 번도 시세가 없으면 그 종목만 0 으로 하고 그달은 남긴다
+	prices = map[string]*CurrentPrice{"AAPL": {Price: 160, Currency: "USD"}}
+	if err := s.recordSnapshot(2027, 2); err != nil {
+		t.Fatal(err)
+	}
+	var feb []models.PortfolioSnapshot
+	db.Where("year = ? AND month = ?", 2027, 2).Order("asset_id").Find(&feb)
+	if len(feb) != 2 || feb[0].Price != 160 || feb[1].Price != 0 {
+		t.Fatalf("2027-02 = %+v (AAPL 160, NEWX 0 두 줄이어야 함)", feb)
+	}
 }

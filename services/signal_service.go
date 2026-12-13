@@ -657,7 +657,7 @@ func (s *SignalService) buildSignalReportNow() (*SignalReport, error) {
 	for i := range report.Items {
 		it := &report.Items[i]
 		k := strings.ToUpper(it.Ticker)
-		it.dataGap = !IsFundTicker(k) && (histories[k] == nil || (s.fund != nil && funds[k] == nil))
+		it.dataGap = !IsFundTicker(k) && (histories[k] == nil || (s.fund != nil && len(funds) > 0 && funds[k] == nil)) // 펀더멘털이 통째로 안 될 때는 빠진 게 아니라 없는 것 — 알림이 아예 멈추지 않게
 	}
 	sanitizeSignalReport(&report)
 	return &report, nil
