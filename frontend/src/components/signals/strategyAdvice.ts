@@ -1,5 +1,6 @@
 import type { Asset, SignalItem, SignalRule } from '../../types/models';
 import { RECOMMENDED_STRATEGIES, RecommendedStrategy } from './recommendedStrategies';
+import { isKRTicker } from '../../utils/assetLabel';
 
 // 종목별 전략 추천 (프론트 전용, 순수 계산).
 // 1) 종목의 성격(이름·티커·유형·섹터)과 지금 지표(배당수익률·변동성·추세·밸류에이션 이력)로 추천 전략마다 적합도를 매긴다.
@@ -73,7 +74,6 @@ const GROWTH_SECTOR_RE = /tech|communication|consumer\s?(cyclical|discretionary)
 const KR_INDEX_RE = /^(KODEX|TIGER|ACE|SOL|RISE|KBSTAR|PLUS|HANARO|ARIRANG|KOSEF)\s?200(\s|$)/i;
 
 const bareTicker = (t: string) => t.toUpperCase().replace(/\.(KS|KQ)$/, '');
-const isKoreanTicker = (t: string) => /\.(KS|KQ)$/i.test(t);
 
 export interface AssetTraits {
   isEtf: boolean;
@@ -313,7 +313,7 @@ export function tuneStrategy(strategy: RecommendedStrategy, item: SignalItem, ba
 
 /** 프로필 이름 제안: "SCHD 맞춤 · 배당 장기보유" (국내 종목은 종목명, 30자 이내) */
 export function suggestProfileName(item: Pick<SignalItem, 'ticker' | 'name'>, strategy: RecommendedStrategy, taken: string[] = []): string {
-  const who = isKoreanTicker(item.ticker) ? item.name.slice(0, 12).trim() : bareTicker(item.ticker);
+  const who = isKRTicker(item.ticker) ? item.name.slice(0, 12).trim() : bareTicker(item.ticker);
   const base = `${who} 맞춤 · ${strategy.short}`.slice(0, 28);
   if (!taken.includes(base)) return base;
   for (let i = 2; i < 100; i++) {

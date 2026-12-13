@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { apiClient } from '../api/client';
 import { Account, MonthlySnapshotSummary } from '../types/models';
-import { loadMonthlyUsdKrw, monthUsdKrw } from '../utils/fx';
+import { fmtCcy, fmtKRWShort, loadMonthlyUsdKrw, monthUsdKrw } from '../utils/fx';
 import { LiquidityFilter, matchesLiquidity, isRestrictedAccount } from '../utils/accountType';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend, ReferenceArea } from 'recharts';
@@ -30,12 +30,7 @@ interface MonthPoint {
 }
 
 
-const formatKRW = (v: number) => `₩${Math.round(v).toLocaleString('ko-KR')}`;
-const compactKRW = (v: number) => {
-  if (v >= 100000000) return `${(v / 100000000).toFixed(1)}억`;
-  if (v >= 10000) return `${Math.round(v / 10000).toLocaleString()}만`;
-  return `₩${Math.round(v).toLocaleString('ko-KR')}`;
-};
+const formatKRW = (v: number) => fmtCcy(v, 'KRW');
 const monthKey = (y: number, m: number) => `${y}-${String(m).padStart(2, '0')}`;
 const monthIndex = (key: string) => {
   const [y, m] = key.split('-').map(Number);
@@ -274,7 +269,7 @@ export default function MonthlyAssetTrend({
               </linearGradient>
             </defs>
             <XAxis dataKey="label" tick={{ fontSize: 11, fill: tc.axis, fontFamily: 'JetBrains Mono, monospace' }} minTickGap={30} axisLine={{ stroke: tc.grid }} tickLine={false} />
-            <YAxis tick={{ fontSize: 11, fill: tc.axis, fontFamily: 'JetBrains Mono, monospace' }} domain={[0, 'auto']} width={55} axisLine={false} tickLine={false} tickFormatter={compactKRW} />
+            <YAxis tick={{ fontSize: 11, fill: tc.axis, fontFamily: 'JetBrains Mono, monospace' }} domain={[0, 'auto']} width={55} axisLine={false} tickLine={false} tickFormatter={fmtKRWShort} />
             <Tooltip
               contentStyle={tc.tooltip.contentStyle}
               labelStyle={tc.tooltip.labelStyle}

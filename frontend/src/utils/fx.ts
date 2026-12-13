@@ -163,6 +163,18 @@ const NO_DECIMALS = new Set(['KRW', 'JPY', 'TWD', 'GBp']);
 /** 통화 기호 */
 export const ccySymbol = (ccy?: string | null) => SYMBOL[normCcy(ccy)] ?? `${normCcy(ccy)} `;
 
+/** 그래프 눈금용 짧은 원화 (1.2억 · 1.0억 · 3,400만 · ₩5,000) */
+export const fmtKRWShort = (v: number) =>
+  v >= 1e8 ? `${(v / 1e8).toFixed(1)}억` : v >= 1e4 ? `${Math.round(v / 1e4).toLocaleString('ko-KR')}만` : fmtCcy(v, 'KRW');
+
+/** 그래프 눈금용 짧은 원화, 기호 없이 (1.2억 · 1억 · 3,400만 · 5,000 · -3만) */
+export function fmtKRWCompact(v: number): string {
+  const a = Math.abs(v);
+  if (a >= 1e8) return `${(v / 1e8).toFixed(1).replace(/\.0$/, '')}억`;
+  if (a >= 1e4) return `${Math.round(v / 1e4).toLocaleString('ko-KR')}만`;
+  return Math.round(v).toLocaleString('ko-KR');
+}
+
 /** 금액 표시 (₩1,234 · $12.34 · ¥961) — 마이너스는 −₩1,234 */
 export function fmtCcy(v: number, ccy?: string | null, opts: { decimals?: number } = {}): string {
   const c = normCcy(ccy) || 'KRW';

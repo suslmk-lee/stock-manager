@@ -6,7 +6,7 @@ import { useThemeColors } from '../../appearance/AppearanceContext';
 import { LiquidityFilter, matchesLiquidity } from '../../utils/accountType';
 import { analyzeDividends, monthKeyOf } from '../../utils/dividendAnalysis';
 import { assetPrimary, assetSecondary, tickerFirst } from '../../utils/assetLabel';
-import { ccyOfTicker, loadFxRates, loadMonthlyUsdKrw, monthUsdKrw, type FxRates } from '../../utils/fx';
+import { ccyOfTicker, fmtCcy, fmtKRWCompact, loadFxRates, loadMonthlyUsdKrw, monthUsdKrw, type FxRates } from '../../utils/fx';
 import CardIcon from '../ui/CardIcon';
 import DividendChart from '../DividendChart';
 import BrokerLogo from '../ui/BrokerLogo';
@@ -24,13 +24,7 @@ interface Props {
   months: number;
 }
 
-const krw = (v: number) => `₩${Math.round(v).toLocaleString('ko-KR')}`;
-const compact = (v: number) => {
-  const a = Math.abs(v);
-  if (a >= 100000000) return `${(v / 100000000).toFixed(1).replace(/\.0$/, '')}억`;
-  if (a >= 10000) return `${Math.round(v / 10000).toLocaleString('ko-KR')}만`;
-  return Math.round(v).toLocaleString('ko-KR');
-};
+const krw = (v: number) => fmtCcy(v, 'KRW');
 const pct = (v: number, d = 1) => `${v > 0 ? '+' : ''}${v.toFixed(d)}%`;
 const shortDate = (d: string) => `${d.slice(2, 4)}.${d.slice(5, 7)}.${d.slice(8, 10)}`;
 const SHOW = 15;
@@ -187,7 +181,7 @@ export default function DividendAnalysis({ accountId = 0, marketType = 'all', li
                   <BarChart data={a.yearly} margin={{ top: 18, right: 8, left: 0, bottom: 0 }}>
                     <CartesianGrid vertical={false} stroke={tc.grid} strokeOpacity={0.5} />
                     <XAxis dataKey="year" tick={axisTick} axisLine={false} tickLine={false} />
-                    <YAxis tick={axisTick} tickFormatter={compact} width={48} axisLine={false} tickLine={false} />
+                    <YAxis tick={axisTick} tickFormatter={fmtKRWCompact} width={48} axisLine={false} tickLine={false} />
                     <Tooltip {...tooltip(krw)} />
                     <Bar dataKey="krw" name="배당" fill={tc.accent} radius={[6, 6, 0, 0]} maxBarSize={56} isAnimationActive={false} />
                   </BarChart>
@@ -211,7 +205,7 @@ export default function DividendAnalysis({ accountId = 0, marketType = 'all', li
                   <BarChart data={a.monthCompare} margin={{ top: 18, right: 8, left: 0, bottom: 0 }} barGap={2}>
                     <CartesianGrid vertical={false} stroke={tc.grid} strokeOpacity={0.5} />
                     <XAxis dataKey="month" tick={axisTick} tickFormatter={(m: number) => `${m}월`} axisLine={false} tickLine={false} interval={0} />
-                    <YAxis tick={axisTick} tickFormatter={compact} width={48} axisLine={false} tickLine={false} />
+                    <YAxis tick={axisTick} tickFormatter={fmtKRWCompact} width={48} axisLine={false} tickLine={false} />
                     <Tooltip {...tooltip(krw)} labelFormatter={(m: number) => `${m}월`} />
                     <Legend wrapperStyle={{ fontSize: 11, color: tc.muted }} iconType="circle" iconSize={8} />
                     {hasLastYear && <Bar dataKey="lastYear" name={`${a.thisYear - 1}년`} fill={LAST} radius={[4, 4, 0, 0]} isAnimationActive={false} />}
@@ -234,7 +228,7 @@ export default function DividendAnalysis({ accountId = 0, marketType = 'all', li
                 <BarChart data={a.forecast} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
                   <CartesianGrid vertical={false} stroke={tc.grid} strokeOpacity={0.5} />
                   <XAxis dataKey="label" tick={axisTick} axisLine={false} tickLine={false} interval={0} />
-                  <YAxis tick={axisTick} tickFormatter={compact} width={48} axisLine={false} tickLine={false} />
+                  <YAxis tick={axisTick} tickFormatter={fmtKRWCompact} width={48} axisLine={false} tickLine={false} />
                   <Tooltip {...tooltip(krw)} />
                   <Legend wrapperStyle={{ fontSize: 11, color: tc.muted }} iconType="circle" iconSize={8} />
                   <Bar dataKey="confirmed" name="적어 둔 예정 배당" stackId="f" fill={tc.palette[1]} isAnimationActive={false} />

@@ -19,11 +19,6 @@ export const ACCOUNT_TYPES: AccountTypeMeta[] = [
   { value: 'DC', label: '퇴직연금 DC', short: 'DC', restricted: true, badgeClass: 'border border-rose-400/25 bg-rose-400/10 text-rose-200' },
 ];
 
-export const LIQUIDITY_LABELS: Record<Exclude<LiquidityFilter, 'all'>, string> = {
-  liquid: '인출 가능',
-  restricted: '인출 제한',
-};
-
 export function getAccountType(account?: Pick<Account, 'account_type'> | null): AccountType {
   return account?.account_type || 'General';
 }

@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { apiClient } from '../api/client';
-import { ccyOfTicker, loadFxRates, toKRW } from '../utils/fx';
+import { ccyOfTicker, fmtCcy, loadFxRates, toKRW } from '../utils/fx';
 import { Asset, Account, CashBalance } from '../types/models';
 import { Wallet, Globe, Home, ChevronDown, ChevronUp, LineChart } from 'lucide-react';
 import TotalAssetTrendModal from './TotalAssetTrendModal';
@@ -159,9 +159,7 @@ export default function AssetStatistics({ accountId, marketType = 'all', liquidi
     };
   }, [raw, accountId, marketType, liquidity]);
 
-  const formatCurrency = (value: number) => {
-    return `₩${value.toLocaleString('ko-KR', { maximumFractionDigits: 0 })}`;
-  };
+  const formatCurrency = (value: number) => fmtCcy(value, 'KRW');
 
   if (loading) {
     return (

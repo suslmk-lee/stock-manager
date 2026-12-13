@@ -3,7 +3,8 @@ import { PageActions } from './shell/PageSlots';
 import { apiClient } from '../api/client';
 import { Account } from '../types/models';
 import { accountTypePrefix } from '../utils/accountType';
-import { loadMonthlyUsdKrw, monthUsdKrw } from '../utils/fx';
+import { isKRTicker } from '../utils/assetLabel';
+import { fmtCcy, fmtKRWShort, loadMonthlyUsdKrw, monthUsdKrw } from '../utils/fx';
 import CardIcon from './ui/CardIcon';
 import { Camera, ChevronDown, ChevronUp, RefreshCw } from 'lucide-react';
 import { IconCamera, IconTrend } from './ui/appIcons';
@@ -148,15 +149,6 @@ export default function PortfolioSnapshots() {
   const chartData = [...monthGroups].reverse().slice(-12);
   const chartMax = Math.max(...chartData.map(g => g.totalKRW), 1);
 
-  const formatCurrency = (value: number) => {
-    if (value >= 100000000) return `${(value / 100000000).toFixed(1)}억`;
-    if (value >= 10000) return `${Math.round(value / 10000).toLocaleString()}만`;
-    return `₩${value.toLocaleString('ko-KR', { maximumFractionDigits: 0 })}`;
-  };
-
-  const formatCurrencyFull = (value: number) => {
-    return `₩${value.toLocaleString('ko-KR', { maximumFractionDigits: 0 })}`;
-  };
 
   if (loading) {
     return (
@@ -216,7 +208,7 @@ export default function PortfolioSnapshots() {
                   return (
                     <div key={idx} className="flex-1 flex flex-col items-center gap-1">
                       <span className="label-mono !text-[9px] whitespace-nowrap">
-                        {formatCurrency(g.totalKRW)}
+                        {fmtKRWShort(g.totalKRW)}
                       </span>
                       <div className="w-full flex items-end justify-center" style={{ height: '110px' }}>
                         <div
@@ -255,7 +247,7 @@ export default function PortfolioSnapshots() {
                       </div>
                     </div>
                     <div className="flex items-center gap-3">
-                      <p className="num text-lg font-medium text-mint-300">{formatCurrencyFull(group.totalKRW)}</p>
+                      <p className="num text-lg font-medium text-mint-300">{fmtCcy(group.totalKRW, 'KRW')}</p>
                       {isExpanded ? (
                         <ChevronUp className="w-5 h-5 text-zinc-400" />
                       ) : (
@@ -275,7 +267,7 @@ export default function PortfolioSnapshots() {
                       <div className="divide-y divide-white/[0.05]">
                         {sortedItems.map((item) => {
                           const valKRW = snapKRW(item);
-                          const isKR = item.asset?.ticker?.includes('.KS') || item.asset?.ticker?.includes('.KQ');
+                          const isKR = isKRTicker(item.asset?.ticker);
                           const displayName = isKR
                             ? (item.asset?.name || item.asset?.ticker || `Asset #${item.asset_id}`)
                             : (item.asset?.ticker || item.asset?.name || `Asset #${item.asset_id}`);
@@ -298,7 +290,7 @@ export default function PortfolioSnapshots() {
                                 {item.currency === 'USD' ? `$${item.price.toFixed(2)}` : `₩${item.price.toLocaleString()}`}
                               </p>
                               <p className="num text-sm font-medium text-mint-300 text-right whitespace-nowrap">
-                                {formatCurrencyFull(valKRW)}
+                                {fmtCcy(valKRW, 'KRW')}
                               </p>
                             </div>
                           );

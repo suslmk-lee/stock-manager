@@ -1,5 +1,5 @@
 import * as WailsApp from '../../wailsjs/go/main/App';
-import { Account, Asset, Holding, Transaction, Dividend, SignalRule, SignalRulesResponse, SignalReport, SignalEvent, SignalEventsResponse, NotificationSetting, SignalProfile, SignalProfilesResponse, CreateProfileRequest, UpdateProfileRequest, ProfileAssignment, ProfileCandidate, DailyAssetSeries, DailyCaptureResult, AccumulationPlanView, AccumulationPlanRequest, AccumulationFill, AccumulationRunResult, CashBalance, CashSummary, CashEntryRequest, BuyCashRequest, BuyCashCheck, CashExchangeRequest, CashReconcileRequest, DivScoreRanking, DivScoreDetail, DivScoreWeights, ContributionPlanView, ContributionPlanRequest, ContributionRound, ContributionRunResult, FundPrice, ContributionCashSync, ContributionBuyRequest, TodayPicks, PriceZoneList, PriceZoneDetail } from '../types/models';
+import { Account, Asset, Holding, Transaction, Dividend, SignalRule, SignalRulesResponse, SignalReport, SignalEvent, SignalEventsResponse, NotificationSetting, SignalProfile, SignalProfilesResponse, CreateProfileRequest, UpdateProfileRequest, ProfileAssignment, ProfileCandidate, DailyAssetSeries, DailyCaptureResult, AccumulationPlanView, AccumulationPlanRequest, AccumulationFill, AccumulationRunResult, CashBalance, CashSummary, CashEntryRequest, BuyCashRequest, BuyCashCheck, CashExchangeRequest, CashReconcileRequest, DivScoreRanking, DivScoreDetail, DivScoreWeights, ContributionPlanView, ContributionPlanRequest, ContributionRound, ContributionRunResult, FundPrice, ContributionCashSync, ContributionBuyRequest, TodayPicks, PriceZoneDetail } from '../types/models';
 import { NO_FX_RULE, type FxRuleInput } from '../utils/fxFee';
 
 // Wails 환경(데스크톱 앱)인지 웹 브라우저(모바일 등)인지 판별
@@ -92,11 +92,6 @@ export const apiClient = {
   GetAllAssets: async () => {
     if (isWeb) return fetchApi<Asset[]>('/assets');
     return WailsApp.GetAllAssets();
-  },
-
-  GetAssetByTicker: async (ticker: string) => {
-    if (isWeb) return fetchApi<Asset>(`/assets/ticker/${ticker}`);
-    return WailsApp.GetAssetByTicker(ticker);
   },
 
   CreateAsset: async (ticker: string, name: string, type: string, sector: string, accountID: number, quantity: number, averagePrice: number) => {
@@ -247,32 +242,12 @@ export const apiClient = {
     return WailsApp.DeleteDividend(id);
   },
 
-  GetMonthlyDividends: async (startDate: string, endDate: string) => {
-    if (isWeb) return fetchApi<any>(`/dividends/monthly?startDate=${startDate}&endDate=${endDate}`);
-    return WailsApp.GetMonthlyDividends(startDate, endDate);
-  },
-
-  GetMonthlyDividendsByAccount: async (accountID: number, startDate: string, endDate: string) => {
-    if (isWeb) return fetchApi<any>(`/dividends/monthly/account/${accountID}?startDate=${startDate}&endDate=${endDate}`);
-    return WailsApp.GetMonthlyDividendsByAccount(accountID, startDate, endDate);
-  },
-
-  GetDividendStats: async () => {
-    if (isWeb) return fetchApi<any>('/dividends/stats');
-    return WailsApp.GetDividendStats();
-  },
-
   // ==========================================
   // Utilities & Exchange
   // ==========================================
   GetTickerInfo: async (ticker: string) => {
     if (isWeb) return fetchApi<any>(`/ticker/info?ticker=${ticker}`);
     return WailsApp.GetTickerInfo(ticker);
-  },
-
-  SearchTicker: async (query: string) => {
-    if (isWeb) return fetchApi<any>(`/ticker/search?query=${query}`);
-    return WailsApp.SearchTicker(query);
   },
 
   GetCurrentPrice: async (ticker: string) => {
@@ -297,11 +272,6 @@ export const apiClient = {
     return WailsApp.GetUSDToKRW();
   },
 
-  ConvertToKRW: async (amount: number, currency: string) => {
-    if (isWeb) return fetchApi<number>(`/exchange-rate/convert?amount=${amount}&currency=${currency}`);
-    return WailsApp.ConvertToKRW(amount, currency);
-  },
-
   // ==========================================
   // Portfolio Snapshots
   // ==========================================
@@ -318,11 +288,6 @@ export const apiClient = {
   GetSnapshotsByAsset: async (assetID: number) => {
     if (isWeb) return fetchApi<any[]>(`/snapshots/asset/${assetID}`);
     return WailsApp.GetSnapshotsByAsset(assetID);
-  },
-
-  GetMonthlySnapshotByAccount: async (accountID: number) => {
-    if (isWeb) return fetchApi<any[]>(`/snapshots/account/${accountID}/monthly`);
-    return WailsApp.GetMonthlySnapshotByAccount(accountID);
   },
 
   GetMonthlySnapshotSummary: async (months: number = 36) => {
@@ -352,16 +317,6 @@ export const apiClient = {
     return WailsApp.GetRealizedPnLByAccount(accountID);
   },
 
-  GetRealizedPnLByAsset: async (assetID: number) => {
-    if (isWeb) return fetchApi<any[]>(`/realized-pnl/asset/${assetID}`);
-    return WailsApp.GetRealizedPnLByAsset(assetID);
-  },
-
-  GetRealizedPnLSummary: async () => {
-    if (isWeb) return fetchApi<any>('/realized-pnl/summary');
-    return WailsApp.GetRealizedPnLSummary();
-  },
-
   // ==========================================
   // Trade Signals
   // ==========================================
@@ -379,14 +334,6 @@ export const apiClient = {
   GetSignalRules: async (): Promise<SignalRulesResponse> => {
     if (isWeb) return fetchApi<SignalRulesResponse>('/signal-rules');
     return (await WailsApp.GetSignalRules()) as SignalRulesResponse;
-  },
-
-  SaveDefaultSignalRule: async (rule: SignalRule): Promise<SignalRule> => {
-    if (isWeb) {
-      return fetchApi<SignalRule>('/signal-rules/default', { method: 'PUT', body: JSON.stringify(rule) });
-    }
-    // Wails 생성 타입은 convertValues 를 가진 클래스지만 실제 전달은 JSON 이므로 형태만 맞춘다
-    return (await WailsApp.SaveDefaultSignalRule(rule as unknown as Parameters<typeof WailsApp.SaveDefaultSignalRule>[0])) as SignalRule;
   },
 
   SaveAssetSignalRule: async (assetId: number, rule: SignalRule): Promise<SignalRule> => {
@@ -593,11 +540,6 @@ export const apiClient = {
   },
 
   // 사기 좋은 가격 (백그라운드에서 계산해 둔 가장 최근 기록 · 종목별 30일 기록)
-  GetPriceZones: async (): Promise<PriceZoneList> => {
-    if (isWeb) return fetchApi<PriceZoneList>('/price-zones');
-    return (await WailsApp.GetPriceZones()) as unknown as PriceZoneList;
-  },
-
   GetPriceZone: async (assetId: number): Promise<PriceZoneDetail> => {
     if (isWeb) return fetchApi<PriceZoneDetail>(`/price-zones/${assetId}`);
     return (await WailsApp.GetPriceZone(assetId)) as unknown as PriceZoneDetail;
@@ -700,11 +642,6 @@ export const apiClient = {
       return;
     }
     await WailsApp.RecomputeDividendScore(month);
-  },
-
-  GetDividendScoreSettings: async (): Promise<DivScoreWeights> => {
-    if (isWeb) return fetchApi<DivScoreWeights>('/dividend-score/settings');
-    return (await WailsApp.GetDividendScoreSettings()) as unknown as DivScoreWeights;
   },
 
   UpdateDividendScoreSettings: async (w: DivScoreWeights): Promise<DivScoreWeights> => {

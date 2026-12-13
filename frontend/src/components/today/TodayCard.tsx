@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { PriceZoneRow, TodayAccount, TodayParts, TodayPick, ZoneJudge, ZoneLevel } from '../../types/models';
 import { fmtCcy } from '../../utils/fx';
+import { isFundTicker, isKRTicker } from '../../utils/assetLabel';
 import { accountDisplayName } from '../../utils/accountLabel';
 import { feeDay, fxFeeAt, fxRuleOf, krwForUSD, pctText } from '../../utils/fxFee';
 
@@ -50,8 +51,8 @@ export function zoneTag(z: { level?: ZoneLevel; judge?: ZoneJudge }): { label: s
   return z.level ? ZONE_LEVEL[z.level] : null;
 }
 
-const isKR = (t: string) => /\.(KS|KQ)$/i.test(t) || /^FUND:/i.test(t);
-export const pickTitle = (p: Pick<TodayPick, 'ticker' | 'name'>) => (isKR(p.ticker) ? { primary: p.name, secondary: /^FUND:/i.test(p.ticker) ? '펀드' : p.ticker } : { primary: p.ticker, secondary: p.name });
+const isKR = (t: string) => isKRTicker(t) || isFundTicker(t);
+export const pickTitle = (p: Pick<TodayPick, 'ticker' | 'name'>) => (isKR(p.ticker) ? { primary: p.name, secondary: isFundTicker(p.ticker) ? '펀드' : p.ticker } : { primary: p.ticker, secondary: p.name });
 
 /** 1년 주가 미니 차트 — 싼 편(3년 하위 20%) 아래를 띠로 칠한다 (선이 보이게 범위에 그 가격을 넣는다) */
 function Spark({ series, zone }: { series: number[]; zone?: PriceZoneRow | null }) {
@@ -107,7 +108,7 @@ export function suggestQty(p: TodayPick): number {
   const a = p.account;
   if (a && a.need > 0 && p.price > 0 && a.currency === p.currency) {
     const q = a.need / p.price;
-    if (isKR(p.ticker) && !/^FUND:/i.test(p.ticker)) return Math.max(1, Math.floor(q));
+    if (isKRTicker(p.ticker)) return Math.max(1, Math.floor(q));
     // 환율로 오간 반올림 차이(1.0001주 등)는 정수로
     return Math.abs(q - Math.round(q)) < 0.002 ? Math.max(1, Math.round(q)) : Math.round(q * 10000) / 10000;
   }

@@ -8,6 +8,7 @@ import Portal from './ui/Portal';
 import CardIcon from './ui/CardIcon';
 import { useThemeColors } from '../appearance/AppearanceContext';
 import { IconChart } from './ui/appIcons';
+import { fmtCcy, fmtKRWCompact } from '../utils/fx';
 
 interface TotalAssetTrendModalProps {
   onClose: () => void;
@@ -43,13 +44,7 @@ interface ChartPoint extends DailyAssetPoint {
 
 const cashOf = (p: DailyAssetPoint) => p.cash_krw ?? 0;
 
-const formatKRW = (v: number) => `₩${Math.round(v).toLocaleString('ko-KR')}`;
-const compactKRW = (v: number) => {
-  const a = Math.abs(v);
-  if (a >= 100000000) return `${(v / 100000000).toFixed(1).replace(/\.0$/, '')}억`;
-  if (a >= 10000) return `${Math.round(v / 10000).toLocaleString()}만`;
-  return `${Math.round(v).toLocaleString('ko-KR')}`;
-};
+const formatKRW = (v: number) => fmtCcy(v, 'KRW');
 const signed = (v: number) => `${v >= 0 ? '+' : '-'}${formatKRW(Math.abs(v))}`;
 const signedPct = (v: number) => `${v >= 0 ? '+' : '-'}${Math.abs(v).toFixed(1)}%`;
 const deltaColor = (v: number) => (v > 0 ? 'text-mint-300' : v < 0 ? 'text-rose-300' : 'text-zinc-300');
@@ -388,7 +383,7 @@ export default function TotalAssetTrendModal({ onClose }: TotalAssetTrendModalPr
                       axisLine={{ stroke: tc.grid }}
                       tickLine={false}
                     />
-                    <YAxis tick={axisTick} domain={yDomain} allowDataOverflow width={55} axisLine={false} tickLine={false} tickFormatter={compactKRW} />
+                    <YAxis tick={axisTick} domain={yDomain} allowDataOverflow width={55} axisLine={false} tickLine={false} tickFormatter={fmtKRWCompact} />
                     <Tooltip content={renderTooltip} />
                     <Legend wrapperStyle={{ fontSize: 11, color: tc.muted }} iconType="circle" iconSize={8} />
                     {estimatedRuns.map((r) => (

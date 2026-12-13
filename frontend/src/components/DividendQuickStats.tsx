@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { apiClient } from '../api/client';
 import { ccyOfTicker, fmtCcy, loadFxRates, netDividendKRW, toKRW } from '../utils/fx';
+import { isKRTicker } from '../utils/assetLabel';
 import { costAtFor, costTimeline, type CostState } from '../utils/costBasis';
 import { dividendMonths } from '../utils/dividendAnalysis';
 import { Account, Dividend, Holding, RealizedPnL, Transaction } from '../types/models';
@@ -478,12 +479,12 @@ export default function DividendQuickStats({ accountId, children, refreshTrigger
                       </div>
                       <div className="min-w-0 flex-1">
                         <p className="line-clamp-2 text-sm font-medium leading-snug text-white" title={asset.assetName}>
-                          {asset.ticker.includes('.KS') || asset.ticker.includes('.KQ')
+                          {isKRTicker(asset.ticker)
                             ? asset.assetName
                             : asset.ticker}
                         </p>
                         <p className="truncate text-xs text-zinc-400">
-                          {asset.ticker.includes('.KS') || asset.ticker.includes('.KQ')
+                          {isKRTicker(asset.ticker)
                             ? `${asset.ticker} · ${asset.count}건`
                             : `${asset.assetName} · ${asset.count}건`}
                         </p>
@@ -573,7 +574,7 @@ export default function DividendQuickStats({ accountId, children, refreshTrigger
                           opacity="0.8"
                           className="hover:opacity-100 transition-opacity cursor-pointer"
                         >
-                          <title>{`${asset.ticker.includes('.KS') || asset.ticker.includes('.KQ') ? asset.assetName : asset.ticker}: ${percentage.toFixed(1)}%`}</title>
+                          <title>{`${isKRTicker(asset.ticker) ? asset.assetName : asset.ticker}: ${percentage.toFixed(1)}%`}</title>
                         </path>
                       );
                     });
@@ -594,7 +595,7 @@ export default function DividendQuickStats({ accountId, children, refreshTrigger
                         style={{ backgroundColor: colors[index % colors.length] }}
                       />
                       <span className="text-xs text-zinc-300 truncate">
-                        {asset.ticker.includes('.KS') || asset.ticker.includes('.KQ') 
+                        {isKRTicker(asset.ticker) 
                           ? asset.assetName 
                           : asset.ticker} ({percentage.toFixed(1)}%)
                       </span>

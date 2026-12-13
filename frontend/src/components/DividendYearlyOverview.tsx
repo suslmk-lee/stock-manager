@@ -6,6 +6,7 @@ import { X } from 'lucide-react';
 import Portal from './ui/Portal';
 import { dividendMonths } from '../utils/dividendAnalysis';
 import { fmtCcy, loadFxRates, netDividendKRW, type FxRates } from '../utils/fx';
+import { isKRTicker } from '../utils/assetLabel';
 
 interface MonthlyData {
   [accountId: number]: {
@@ -325,12 +326,12 @@ export default function DividendYearlyOverview() {
                           >
                             <td className="px-4 py-3 sticky left-0 bg-ink-900 z-20">
                               <p className="font-medium text-white">
-                                {asset.ticker.includes('.KS') || asset.ticker.includes('.KQ') 
+                                {isKRTicker(asset.ticker) 
                                   ? asset.assetName 
                                   : asset.ticker}
                               </p>
                               <p className="text-xs text-zinc-400">
-                                {asset.ticker.includes('.KS') || asset.ticker.includes('.KQ')
+                                {isKRTicker(asset.ticker)
                                   ? asset.ticker
                                   : asset.assetName}
                               </p>
