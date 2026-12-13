@@ -17,6 +17,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -88,9 +90,6 @@ func NewGoogleSheetsDividendSyncFromEnv() (*GoogleSheetsDividendSync, error) {
 	}
 
 	worksheet := strings.TrimSpace(os.Getenv("GOOGLE_SHEETS_WORKSHEET"))
-	if worksheet == "" {
-		worksheet = strconv.Itoa(time.Now().Year())
-	}
 
 	credentials, err := loadGoogleServiceAccountCredential()
 	if err != nil {
@@ -117,7 +116,8 @@ func (s *GoogleSheetsDividendSync) ApplyDelta(account models.Account, asset mode
 		return fmt.Errorf("invalid payment month: %d", month)
 	}
 
-	snapshot, err := s.readSheetSnapshot()
+	tab := s.tabFor(paymentDate)
+	snapshot, err := s.readSheetSnapshot(tab)
 	if err != nil {
 		return err
 	}
@@ -138,12 +138,20 @@ func (s *GoogleSheetsDividendSync) ApplyDelta(account models.Account, asset mode
 	}
 
 	cell := fmt.Sprintf("%s%d", columnNumberToLetters(monthCol+1), candidate.RowIndex)
-	targetRange := fmt.Sprintf("%s!%s", quoteSheetName(s.worksheet), cell)
+	targetRange := fmt.Sprintf("%s!%s", quoteSheetName(tab), cell)
 	return s.updateSingleCell(targetRange, updatedValue)
 }
 
-func (s *GoogleSheetsDividendSync) readSheetSnapshot() (*sheetSnapshot, error) {
-	readRange := fmt.Sprintf("%s!A:V", quoteSheetName(s.worksheet))
+// tabFor: 탭 이름을 비우거나 연도(4자리)로 적었으면 지급일의 연도 탭에 넣는다 — 해가 바뀌어도 '2026' 탭에 계속 더하지 않게
+func (s *GoogleSheetsDividendSync) tabFor(paymentDate time.Time) string {
+	if s.worksheet == "" || (len(s.worksheet) == 4 && strings.Trim(s.worksheet, "0123456789") == "") {
+		return strconv.Itoa(paymentDate.Year())
+	}
+	return s.worksheet
+}
+
+func (s *GoogleSheetsDividendSync) readSheetSnapshot(tab string) (*sheetSnapshot, error) {
+	readRange := fmt.Sprintf("%s!A:V", quoteSheetName(tab))
 	resBody, err := s.getSheetValues(readRange)
 	if err != nil {
 		return nil, err
@@ -373,6 +381,10 @@ func (s *GoogleSheetsDividendSync) doSheetsRequest(method, path string, query ur
 			s.dropToken(accessToken)
 			continue
 		}
+		// 없는 탭을 읽으면 400 "Unable to parse range" 가 온다
+		if resp.StatusCode == http.StatusBadRequest && strings.Contains(string(resBody), "Unable to parse range") {
+			return nil, fmt.Errorf("%w: %s", ErrSheetTabNotFound, strings.TrimSpace(string(resBody)))
+		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			return nil, fmt.Errorf("sheets api error: status=%d body=%s", resp.StatusCode, strings.TrimSpace(string(resBody)))
 		}
@@ -522,7 +534,7 @@ func loadGoogleServiceAccountCredential() (googleServiceAccountCredential, error
 	}
 
 	if rawJSON == "" {
-		data, err := os.ReadFile(credentialFile)
+		data, err := os.ReadFile(credentialFilePath(credentialFile))
 		if err != nil {
 			return googleServiceAccountCredential{}, fmt.Errorf("failed to read credentials file: %w", err)
 		}
@@ -557,6 +569,33 @@ func loadGoogleServiceAccountCredential() (googleServiceAccountCredential, error
 	}
 
 	return credential, nil
+}
+
+// sheetsConfigDir: .env 를 찾는 사용자 설정 폴더 (테스트에서 바꾼다)
+var sheetsConfigDir = func() (string, error) {
+	dir, err := os.UserConfigDir()
+	return filepath.Join(dir, "StockManager"), err
+}
+
+// credentialFilePath: 다른 PC 로 옮긴 .env 의 키 경로에 파일이 없으면 설정 폴더(StockManager)에서 같은 이름을 찾는다 (맥 경로를 윈도에서 써도 되게 \ 도 구분자로)
+func credentialFilePath(p string) string {
+	if _, err := os.Stat(p); err == nil {
+		return p
+	}
+	dir, err := sheetsConfigDir()
+	if err != nil {
+		return p
+	}
+	candidates := []string{filepath.Join(dir, path.Base(strings.ReplaceAll(p, `\`, "/")))}
+	if !filepath.IsAbs(p) {
+		candidates = append([]string{filepath.Join(dir, p)}, candidates...)
+	}
+	for _, c := range candidates {
+		if _, err := os.Stat(c); err == nil {
+			return c
+		}
+	}
+	return p
 }
 
 func envBool(key string) bool {
@@ -677,6 +716,9 @@ func normalizeTickerText(value string) string {
 
 // ErrSheetRowNotFound: 시트에 이 종목 줄이 없다 — 배당 기록은 하고 시트에만 넣지 않는다 (시트에 줄을 추가하면 다음부터 반영)
 var ErrSheetRowNotFound = errors.New("row not found")
+
+// ErrSheetTabNotFound: 그 해 탭(예: 2027)이 아직 없다 — 줄이 없을 때처럼 배당 기록은 하고 시트에만 넣지 않는다
+var ErrSheetTabNotFound = errors.New("worksheet not found")
 
 // tickerExchangeSuffixes: 떼고 비교할 거래소 꼬리표 (시트에는 꼬리표 없이 적기도 한다)
 // .KS 코스피 · .KQ 코스닥 · .T 도쿄 · .HK 홍콩 · .SS 상하이 · .SZ 선전 · .TW/.TWO 대만 · .L 런던 · .TO 토론토 · .AX 호주 · .SI 싱가포르 · .DE 독일 · .PA 파리
