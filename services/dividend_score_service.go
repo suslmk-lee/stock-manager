@@ -731,7 +731,7 @@ func (s *DividendScoreService) accountsByID() (map[uint]models.Account, error) {
 	return out, nil
 }
 
-// divRecordRule: 종목의 입금 기한(배당락 뒤 일수)·세율·통화 — 기록 누락과 예정 배당이 같은 기준을 쓴다
+// divRecordRule: 종목의 입금 기한(배당락 뒤 일수)·일반 계좌 세율·통화 — 기록 누락과 예정 배당이 같은 기준을 쓴다 (세금 없는 계좌는 divTaxFree)
 func divRecordRule(ticker string) (window int, tax float64, ccy string) {
 	if isKRTicker(ticker) {
 		return divRecordWindowKR, divTaxKR, "KRW"
@@ -799,11 +799,15 @@ func missingRecords(a *divScoreAsset, accounts map[uint]models.Account, now time
 			if now.Before(hi) {
 				status = "upcoming"
 			}
+			t := tax
+			if divTaxFree(accounts[acc]) {
+				t = 0
+			}
 			accOut = append(accOut, MissingDividend{
 				AssetID: a.asset.ID, Ticker: a.asset.Ticker, AssetName: a.asset.Name, AccountID: acc,
 				AccountName: accounts[acc].Name, AccountBroker: accounts[acc].Broker,
 				ExDate: ex.In(kst).Format(dateLayout), PerShare: e.Amount, Quantity: qty, Currency: ccy,
-				ExpectedNet: math.Round(e.Amount*qty*(1-tax)*100) / 100, PayBy: hi.In(kst).Format(dateLayout), Status: status,
+				ExpectedNet: math.Round(e.Amount*qty*(1-t)*100) / 100, PayBy: hi.In(kst).Format(dateLayout), Status: status,
 			})
 		}
 		for k := len(accOut) - 1; k >= 0; k-- { // 회차 순서대로

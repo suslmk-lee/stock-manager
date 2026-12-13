@@ -37,7 +37,7 @@ func containsUint(xs []uint, v uint) bool {
 //   - 일반 계좌 국내 종목: 0~15.4% (국내 상장 해외 ETF 는 과세표준이 분배금보다 작을 수 있다)
 //   - 그 밖의 통화: 0~20%
 func holdingTax(acc models.Account, ccy string) (lo, hi float64, exact bool) {
-	if acc.AccountType != "" && acc.AccountType != models.AccountTypeGeneral {
+	if divTaxFree(acc) {
 		return 0, 0, true
 	}
 	switch ccy {
@@ -47,6 +47,11 @@ func holdingTax(acc models.Account, ccy string) (lo, hi float64, exact bool) {
 		return 0, divTaxKR, false
 	}
 	return 0, 0.2, false
+}
+
+// divTaxFree: ISA·연금저축·IRP·DC 계좌 — 배당에서 세금을 떼지 않는다
+func divTaxFree(acc models.Account) bool {
+	return acc.AccountType != "" && acc.AccountType != models.AccountTypeGeneral
 }
 
 // holdingAmountTol: 금액 반올림·증권사 세금 반올림으로 생기는 차이 (기록 통화 단위)

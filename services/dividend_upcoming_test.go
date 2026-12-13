@@ -179,3 +179,33 @@ func TestForecastRoundsMatchNextExpected(t *testing.T) {
 		t.Fatalf("월배당 추정 = %+v", f)
 	}
 }
+
+// 연금저축 등 세금 없는 계좌는 입금 전 회차·추정 회차에서 세금을 떼지 않는다 — 국내 ETF ₩300 × 200주 = ₩60,000 그대로 (15.4% 떼면 ₩50,760)
+func TestUpcomingTaxFreeAccount(t *testing.T) {
+	svc, db := newDivScoreFixture(t) // 지금 2026-11-13 12:00 KST
+	acc := models.Account{Name: "연금저축", Broker: "미래에셋", AccountType: models.AccountTypePension, Currency: "KRW"}
+	db.Create(&acc)
+	etf := models.Asset{Ticker: "458730.KS", Name: "미국배당다우존스", Type: models.AssetTypeStock}
+	db.Create(&etf)
+	db.Create(&models.Holding{AccountID: acc.ID, AssetID: etf.ID, Quantity: 200, AveragePrice: 10000})
+	db.Create(&models.Transaction{AccountID: acc.ID, AssetID: etf.ID, Type: models.TransactionTypeBuy, Date: dsDay("2025-01-10"), Price: 10000, Quantity: 200})
+	var ev []DividendEvent
+	for i := 0; i < 12; i++ { // 2025-11-27 ~ 2026-10-27 매달
+		ev = append(ev, DividendEvent{Time: dsDay("2025-11-27").AddDate(0, i, 0).Unix(), Amount: 300})
+	}
+	svc.fetchEvents = func([]string) map[string][]DividendEvent { return map[string][]DividendEvent{"458730.KS": ev} }
+	r, err := svc.GetUpcoming(0, func(string) float64 { return 1 })
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]int{}
+	for _, u := range r.Items {
+		kinds[u.Kind]++
+		if u.ExpectedNet != 60000 {
+			t.Fatalf("세금 없는 계좌 예상 금액 = %+v", u)
+		}
+	}
+	if kinds[UpcomingPending] == 0 || kinds[UpcomingForecast] == 0 {
+		t.Fatalf("입금 전·추정 회차가 모두 있어야 함: %v", kinds)
+	}
+}
