@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { apiClient } from '../api/client';
-import { ccyOfTicker, loadFxRates, toKRW } from '../utils/fx';
+import { ccyOfTicker, fmtCcy, loadFxRates, netDividendKRW, toKRW } from '../utils/fx';
 import { costAtFor, costTimeline, type CostState } from '../utils/costBasis';
 import { dividendMonths } from '../utils/dividendAnalysis';
 import { Account, Dividend, Holding, RealizedPnL, Transaction } from '../types/models';
@@ -49,12 +49,16 @@ export default function DividendQuickStats({ accountId, children, refreshTrigger
   const [avgPeriod, setAvgPeriod] = useState({ first: 0, months: 1 });
 
   useEffect(() => {
-    if (accountId > 0) {
-      loadStats();
-    }
+    if (!(accountId > 0)) return;
+    // 계좌를 빠르게 바꾸면 늦게 온 이전 계좌 응답은 버린다
+    let cancelled = false;
+    loadStats(() => cancelled);
+    return () => {
+      cancelled = true;
+    };
   }, [accountId, refreshTrigger]);
 
-  const loadStats = async () => {
+  const loadStats = async (stale: () => boolean) => {
     try {
       setLoading(true);
       const [dividendsData, rate, holdingsData, accountData, transactionsData, pnlData] = await Promise.all([
@@ -65,21 +69,26 @@ export default function DividendQuickStats({ accountId, children, refreshTrigger
         apiClient.GetTransactionsByAccount(accountId),
         apiClient.GetRealizedPnLByAccount(accountId).catch(() => []),
       ]);
+      if (stale()) return;
 
-      const dividends = dividendsData as Dividend[];
+      // 통계는 받은 배당의 세후 금액을 오늘 환율로 (대시보드 요약과 같은 기준)
+      const dividends = (dividendsData as Dividend[]).filter((d) => d.is_received);
       const exchangeRateValue = rate as number;
       const holdings = holdingsData as Holding[];
       const account = accountData as Account;
       const transactions = transactionsData as Transaction[];
       const pnls = ((pnlData ?? []) as RealizedPnL[]) || [];
 
+      // 종목·배당 통화별 원화 환율 — 종목마다 그 통화 환율로 (원화 계좌에 미국·일본 종목이 있어도 맞게)
+      const tickerOfHolding = (h: any): string | undefined => h.ticker || h.asset?.ticker;
+      const ccyOfHolding = (h: any) => (tickerOfHolding(h) ? ccyOfTicker(tickerOfHolding(h)) : account.currency);
+      const ccyOfTx = (tx: Transaction) => (tx.asset?.ticker ? ccyOfTicker(tx.asset.ticker) : account.currency);
+      const rates = await loadFxRates([...holdings.map(ccyOfHolding), ...transactions.map(ccyOfTx), ...dividends.map((d) => d.currency)], exchangeRateValue);
+      if (stale()) return;
+      const divKRW = (div: Dividend) => netDividendKRW(div, rates);
+
       // 총 배당금 계산
-      const total = dividends.reduce((sum, div) => {
-        const amountInKRW = div.currency === 'USD' 
-          ? div.amount * exchangeRateValue 
-          : div.amount;
-        return sum + amountInKRW;
-      }, 0);
+      const total = dividends.reduce((sum, div) => sum + divKRW(div), 0);
       setTotalDividend(total);
 
       // 월별 통계 계산 (최근 6개월)
@@ -89,10 +98,7 @@ export default function DividendQuickStats({ accountId, children, refreshTrigger
       dividends.forEach(div => {
         const divDate = new Date(div.date);
         const monthKey = `${divDate.getFullYear()}-${String(divDate.getMonth() + 1).padStart(2, '0')}`;
-        const amountInKRW = div.currency === 'USD' 
-          ? div.amount * exchangeRateValue 
-          : div.amount;
-        
+        const amountInKRW = divKRW(div);
         const existing = monthlyMap.get(monthKey) || { total: 0, count: 0 };
         monthlyMap.set(monthKey, {
           total: existing.total + amountInKRW,
@@ -116,12 +122,7 @@ export default function DividendQuickStats({ accountId, children, refreshTrigger
       const currentYear = now.getFullYear();
       const yearlyTotal = dividends
         .filter(div => new Date(div.date).getFullYear() === currentYear)
-        .reduce((sum, div) => {
-          const amountInKRW = div.currency === 'USD' 
-            ? div.amount * exchangeRateValue 
-            : div.amount;
-          return sum + amountInKRW;
-        }, 0);
+        .reduce((sum, div) => sum + divKRW(div), 0);
       setYearlyTotal(yearlyTotal);
 
       // 월평균·예상 연배당금(일할 연환산)은 1월부터 — 배당을 올해 처음 받기 시작했으면 그 달 1일부터
@@ -139,11 +140,7 @@ export default function DividendQuickStats({ accountId, children, refreshTrigger
       const annualizedDividend = yearlyTotal > 0 ? (yearlyTotal / elapsedDays) * daysInYear : 0;
       setExpectedAnnualDividend(annualizedDividend);
 
-      // 총 투자금 (보유수량 × 평단) — 종목마다 그 통화 환율로 원화 환산 (원화 계좌에 미국·일본 종목이 있어도 맞게)
-      const tickerOfHolding = (h: any): string | undefined => h.ticker || h.asset?.ticker;
-      const ccyOfHolding = (h: any) => (tickerOfHolding(h) ? ccyOfTicker(tickerOfHolding(h)) : account.currency);
-      const ccyOfTx = (tx: Transaction) => (tx.asset?.ticker ? ccyOfTicker(tx.asset.ticker) : account.currency);
-      const rates = await loadFxRates([...holdings.map(ccyOfHolding), ...transactions.map(ccyOfTx)], exchangeRateValue);
+      // 총 투자금 (보유수량 × 평단)
       const investmentInKRW = holdings.reduce((sum, holding: any) => {
         const cost = typeof holding.total_cost === 'number' ? holding.total_cost : (holding.quantity || 0) * (holding.average_price || 0);
         return sum + toKRW(cost, ccyOfHolding(holding), rates);
@@ -158,9 +155,7 @@ export default function DividendQuickStats({ accountId, children, refreshTrigger
       const assetMap = new Map<number, { name: string; ticker: string; total: number; count: number }>();
       dividends.forEach(div => {
         if (div.asset) {
-          const amountInKRW = div.currency === 'USD'
-            ? div.amount * exchangeRateValue
-            : div.amount;
+          const amountInKRW = divKRW(div);
           const existing = assetMap.get(div.asset_id) || {
             name: div.asset.name,
             ticker: div.asset.ticker,
@@ -196,7 +191,6 @@ export default function DividendQuickStats({ accountId, children, refreshTrigger
         const st = tl(at);
         return toKRW(st.qty * st.avg, ccyOfTicker(tk), rates);
       };
-      const divKRW = (div: Dividend) => (div.currency === 'USD' ? div.amount * exchangeRateValue : div.amount);
 
       // 종목별: 회차마다 (배당 ÷ 그때 원금)을 더한 배당률, 그 평균 원금 — 시세 없이 바로 계산된다
       const topWithInvested: AssetDividendStats[] = sortedAssets.map(asset => {
@@ -273,6 +267,7 @@ export default function DividendQuickStats({ accountId, children, refreshTrigger
       apiClient
         .GetCurrentPrices(tickers)
         .then((batchPrices) => {
+          if (stale()) return;
           const prices = (batchPrices || {}) as Record<string, any>;
           const priceMap = new Map<string, number>(
             tickers.map(ticker => {
@@ -303,13 +298,11 @@ export default function DividendQuickStats({ accountId, children, refreshTrigger
         });
     } catch (err) {
       console.error('Failed to load dividend stats:', err);
-      setLoading(false);
+      if (!stale()) setLoading(false);
     }
   };
 
-  const formatCurrency = (value: number) => {
-    return `₩${value.toLocaleString('ko-KR', { maximumFractionDigits: 0 })}`;
-  };
+  const formatCurrency = (value: number) => fmtCcy(value, 'KRW');
 
   const formatMonth = (monthStr: string) => {
     const [year, month] = monthStr.split('-');

@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { PageActions } from './shell/PageSlots';
 import SplitView from './shell/SplitView';
 import { apiClient } from '../api/client';
-import { dividendCcyOfTicker } from '../utils/fx';
+import { ccyOfTicker, dividendCcyOfTicker, fmtCcy, loadFxRates, netDividendKRW, toKRW, type FxRates } from '../utils/fx';
 import { kstDate } from '../utils/date';
 import { Account, Asset, Dividend, HoldingCheck, Transaction } from '../types/models';
 import HoldingFixModal from './holding/HoldingFixModal';
@@ -13,7 +13,7 @@ import Portal from './ui/Portal';
 import DatePicker from './ui/DatePicker';
 import { IconClock, IconCoin, IconTrend } from './ui/appIcons';
 import AccountSelect from './ui/AccountSelect';
-import { assetPrimary, assetSecondary } from '../utils/assetLabel';
+import { assetPrimary, assetSecondary, isKRTicker } from '../utils/assetLabel';
 import { accountDisplayName } from '../utils/accountLabel';
 
 /** 월별 배당금 추이 막대의 최소 기준 ($) — 작은 배당 한 번이 꽉 찬 막대로 보이지 않게 */
@@ -43,7 +43,8 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
   }, [showForm]);
   const [editingDividend, setEditingDividend] = useState<Dividend | null>(null);
   const [selectedAccount, setSelectedAccount] = useState<number>(selectedAccountId);
-  const [exchangeRate, setExchangeRate] = useState(1300);
+  // 통화별 지금 환율 (달러·엔화 …)
+  const [rates, setRates] = useState<FxRates>({ KRW: 1 });
   const [showAllDividends, setShowAllDividends] = useState(false);
   const [assetSearchQuery, setAssetSearchQuery] = useState('');
   const [showAssetDropdown, setShowAssetDropdown] = useState(false);
@@ -59,12 +60,15 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
     dividends: Dividend[];
     monthlyChart: { month: string; total: number }[];
     totalAmount: number;
-    holdingInfo: { accountName: string; quantity: number; marketValue: number; avgPrice: number; costKRW: number }[];
-    currency: string; // 평단가 통화 (KRW / USD)
+    holdingInfo: { accountId: number; accountName: string; quantity: number; marketValue: number; avgPrice: number; costKRW: number }[];
+    currency: string; // 평단가 통화 (KRW · USD · JPY …)
     dividendsToDateKRW: number; // 모든 계좌에서 지금까지 받은 세후 배당금 합계
     yieldPercent: number;
   } | null>(null);
   const [assetDetailLoading, setAssetDetailLoading] = useState(false);
+  // 늦게 온 응답이 새 응답을 덮지 않게 (계좌·종목을 빠르게 바꿀 때)
+  const divReq = useRef(0);
+  const detailReq = useRef(0);
   // 목록에서 고른 항목: 'summary' = 계좌 요약, 숫자 = 종목(asset id), null = 아직 없음(좁은 화면 목록)
   const [selectedKey, setSelectedKey] = useState<'summary' | number | null>(null);
   const [split, setSplit] = useState<boolean | null>(null);
@@ -155,7 +159,8 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
       ]);
       setAccounts(accountsData as Account[]);
       setAssets(assetsData as Asset[]);
-      setExchangeRate(rate as number);
+      setRates({ KRW: 1, USD: rate as number });
+      loadFxRates((assetsData as Asset[]).map((a) => ccyOfTicker(a.ticker)), rate as number).then(setRates);
       
       if ((accountsData as Account[]).length > 0) {
         const firstAccount = (accountsData as Account[])[0];
@@ -175,11 +180,10 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
   };
 
   const loadDividends = async (accountId: number) => {
+    const req = ++divReq.current;
     try {
-      console.log('Loading dividends for account:', accountId);
       const dividendsData = await apiClient.GetDividendsByAccount(accountId);
-      console.log('Loaded dividends:', dividendsData);
-      setDividends(dividendsData as Dividend[]);
+      if (req === divReq.current) setDividends(dividendsData as Dividend[]);
     } catch (err) {
       console.error('Failed to load dividends:', err);
       throw err;
@@ -187,6 +191,7 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
   };
 
   const openAssetDetail = async (assetId: number, ticker: string, name: string) => {
+    const req = ++detailReq.current;
     setSelectedKey(assetId);
     setAssetDetailModal({ assetId, ticker, name });
     setAssetDetailLoading(true);
@@ -199,6 +204,8 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
       // 해당 종목의 모든 배당금 (현재 계좌 기준)
       const allDivs = dividends.filter(d => d.asset_id === assetId);
       const yearDivs = allDivs.filter(d => new Date(d.date) >= oneYearAgo);
+      // 합계·차트는 받은 배당의 세후 금액 (목록은 기록 그대로)
+      const yearReceived = yearDivs.filter((d) => d.is_received);
 
       // 월별 차트 데이터
       const monthlyMap = new Map<string, number>();
@@ -209,18 +216,15 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
         const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
         monthlyMap.set(key, 0);
       }
-      yearDivs.forEach(div => {
+      yearReceived.forEach(div => {
         const divDate = new Date(div.date);
         const key = `${divDate.getFullYear()}-${String(divDate.getMonth() + 1).padStart(2, '0')}`;
-        const amountKRW = div.currency === 'USD' ? div.amount * exchangeRate : div.amount;
-        monthlyMap.set(key, (monthlyMap.get(key) || 0) + amountKRW);
+        monthlyMap.set(key, (monthlyMap.get(key) || 0) + netDividendKRW(div, rates));
       });
       const monthlyChart = Array.from(monthlyMap.entries()).map(([month, total]) => ({ month, total }));
 
       // 총 배당금 (1년)
-      const totalAmount = yearDivs.reduce((sum, div) => {
-        return sum + (div.currency === 'USD' ? div.amount * exchangeRate : div.amount);
-      }, 0);
+      const totalAmount = yearReceived.reduce((sum, div) => sum + netDividendKRW(div, rates), 0);
 
       // 보유 정보 조회 (모든 계좌에서 이 종목 보유현황)
       const [holdingsData, everyDividend] = await Promise.all([
@@ -228,10 +232,11 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
         // 전체 계좌의 누적 배당 (실패해도 상세는 보여 준다)
         apiClient.GetAllDividends().then((d) => (d ?? []) as Dividend[]).catch(() => null),
       ]);
+      if (req !== detailReq.current) return;
       // 지금까지 받은 세후 배당 (매매 신호의 누적 배당과 같은 기준: 금액 - 세금)
       const dividendsToDateKRW = (everyDividend ?? allDivs)
         .filter((d) => d.asset_id === assetId && d.is_received)
-        .reduce((sum, d) => sum + (d.currency === 'USD' ? (d.amount - d.tax) * exchangeRate : d.amount - d.tax), 0);
+        .reduce((sum, d) => sum + netDividendKRW(d, rates), 0);
       const assetHoldings = holdingsData.filter((h: any) => h.asset_id === assetId && (h.quantity || 0) > 0);
 
       // 시세 조회
@@ -243,25 +248,28 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
         priceCurrency = String(priceData?.currency || '');
       } catch { /* ignore */ }
 
-      // 시세를 못 받으면 티커로 통화를 추정 (국내 .KS/.KQ = 원화)
-      const currency = priceCurrency || (/\.(KS|KQ)$/i.test(ticker) ? 'KRW' : 'USD');
-      const toKRW = (v: number) => (currency === 'USD' ? v * exchangeRate : v);
+      // 시세를 못 받으면 티커로 통화를 추정 (.KS·.KQ 원화, .T 엔화 …)
+      const currency = priceCurrency || ccyOfTicker(ticker);
+      const fx = await loadFxRates([currency], rates.USD || 0);
+      if (req !== detailReq.current) return;
+      const priceKRW = (v: number) => toKRW(v, currency, fx);
       const holdingInfo = assetHoldings.map((h: any) => {
         const acct = accounts.find(a => a.id === h.account_id);
         const quantity = h.quantity || 0;
         const avgPrice = h.average_price || 0;
         return {
+          accountId: h.account_id as number,
           accountName: accountDisplayName(acct, `계좌 #${h.account_id}`),
           quantity,
-          marketValue: quantity * toKRW(currentPrice),
+          marketValue: quantity * priceKRW(currentPrice),
           avgPrice,
-          costKRW: quantity * toKRW(avgPrice), // 투자 원금 (외화는 현재 환율 기준)
+          costKRW: quantity * priceKRW(avgPrice), // 투자 원금 (외화는 현재 환율 기준)
         };
       });
 
-      // 투자금 대비 배당률
-      const totalMarketValue = holdingInfo.reduce((sum, h) => sum + h.marketValue, 0);
-      const yieldPercent = totalMarketValue > 0 ? (totalAmount / totalMarketValue) * 100 : 0;
+      // 투자금 대비 배당률 — 배당은 이 계좌 것이니 평가금액도 이 계좌 보유분만 (보유 현황은 모든 계좌)
+      const accountMarketValue = holdingInfo.filter((h) => h.accountId === selectedAccount).reduce((sum, h) => sum + h.marketValue, 0);
+      const yieldPercent = accountMarketValue > 0 ? (totalAmount / accountMarketValue) * 100 : 0;
 
       setAssetDetailData({
         dividends: yearDivs,
@@ -275,7 +283,7 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
     } catch (err) {
       console.error('Failed to load asset detail:', err);
     } finally {
-      setAssetDetailLoading(false);
+      if (req === detailReq.current) setAssetDetailLoading(false);
     }
   };
 
@@ -418,19 +426,18 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
     setShowForm(false);
   };
 
-  // 종목별 배당 합계 (원화 환산, 금액 큰 순)
+  // 종목별 배당 합계 (받은 배당 세후, 원화 환산, 금액 큰 순)
   const assetRows = useMemo(() => {
     const map = new Map<number, { assetId: number; ticker: string; name: string; count: number; totalKRW: number; lastDate: string }>();
     for (const d of dividends) {
-      const krw = d.currency === 'USD' ? d.amount * exchangeRate : d.amount;
       const cur = map.get(d.asset_id) ?? { assetId: d.asset_id, ticker: d.asset?.ticker || '', name: d.asset?.name || '', count: 0, totalKRW: 0, lastDate: d.date };
       cur.count += 1;
-      cur.totalKRW += krw;
+      if (d.is_received) cur.totalKRW += netDividendKRW(d, rates);
       if (d.date > cur.lastDate) cur.lastDate = d.date;
       map.set(d.asset_id, cur);
     }
     return [...map.values()].sort((a, b) => b.totalKRW - a.totalKRW);
-  }, [dividends, exchangeRate]);
+  }, [dividends, rates]);
 
   // 넓은 화면은 기본으로 계좌 요약을 보여 준다
   useEffect(() => {
@@ -439,6 +446,7 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
 
   // 계좌를 바꾸면 계좌 요약으로 돌아간다
   useEffect(() => {
+    detailReq.current++;
     setAssetDetailModal(null);
     setSelectedKey((k) => (k === null ? null : 'summary'));
   }, [selectedAccount]);
@@ -563,9 +571,7 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
                 >
                   {[...dividends].slice(0, 6).reverse().map((dividend, idx) => {
                     const divDate = new Date(dividend.date);
-                    const amountKRW = dividend.currency === 'USD'
-                      ? dividend.amount * exchangeRate
-                      : dividend.amount;
+                    const amountKRW = toKRW(dividend.amount, dividend.currency, rates);
 
                     return (
                       <div
@@ -591,19 +597,19 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
                             <IconCoin className="h-6 w-6 shrink-0 text-zinc-200" tone={dividend.is_received ? 'accent' : 'amber'} />
                             <div className="flex-1 min-w-0">
                               <p className="text-xs font-medium text-white truncate">
-                                {(dividend.asset?.ticker?.includes('.KS') || dividend.asset?.ticker?.includes('.KQ'))
+                                {isKRTicker(dividend.asset?.ticker)
                                   ? (dividend.asset?.name || 'N/A')
                                   : (dividend.asset?.ticker || 'N/A')}
                               </p>
                               <p className="label-mono !text-[10px] truncate">
-                                {(dividend.asset?.ticker?.includes('.KS') || dividend.asset?.ticker?.includes('.KQ'))
+                                {isKRTicker(dividend.asset?.ticker)
                                   ? (dividend.asset?.ticker || '')
                                   : (dividend.asset?.name || 'N/A')}
                               </p>
                             </div>
                           </div>
                           <p className="num text-sm font-medium text-mint-300 mb-1">
-                            ₩{amountKRW.toLocaleString('ko-KR', { maximumFractionDigits: 0 })}
+                            {fmtCcy(amountKRW, 'KRW')}
                           </p>
                           {dividend.currency === 'USD' && (
                             <p className="text-[10px] text-zinc-500">
@@ -678,17 +684,11 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
                     <div className="flex items-center gap-3">
                       <div className="text-right">
                         <p className="num text-xl font-medium text-mint-300">
-                          ₩{(dividend.currency === 'USD' 
-                            ? dividend.amount * exchangeRate 
-                            : dividend.amount
-                          ).toLocaleString('ko-KR', { maximumFractionDigits: 0 })}
+                          {fmtCcy(toKRW(dividend.amount, dividend.currency, rates), 'KRW')}
                         </p>
                         {dividend.tax > 0 && (
                           <p className="text-xs text-zinc-500">
-                            세금: ₩{(dividend.currency === 'USD' 
-                              ? dividend.tax * exchangeRate 
-                              : dividend.tax
-                            ).toLocaleString('ko-KR', { maximumFractionDigits: 0 })}
+                            세금: {fmtCcy(toKRW(dividend.tax, dividend.currency, rates), 'KRW')}
                           </p>
                         )}
                         {dividend.currency === 'USD' && (
@@ -727,15 +727,14 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
   );
 
   // 오른쪽 상세: 종목 배당 (예전 종목 상세 팝업 내용)
-  const isKrTicker = (t: string) => t.includes('.KS') || t.includes('.KQ');
   const assetPanel = assetDetailModal && (
     <div>
       <header className="mb-2">
         <h2 className="truncate text-xl font-semibold tracking-tight text-white">
-          {isKrTicker(assetDetailModal.ticker) ? assetDetailModal.name : assetDetailModal.ticker}
+          {isKRTicker(assetDetailModal.ticker) ? assetDetailModal.name : assetDetailModal.ticker}
         </h2>
         <p className="label-mono mt-1">
-          {isKrTicker(assetDetailModal.ticker) ? assetDetailModal.ticker : assetDetailModal.name}
+          {isKRTicker(assetDetailModal.ticker) ? assetDetailModal.ticker : assetDetailModal.name}
           {' · 최근 1년 배당금'}
         </p>
       </header>
@@ -756,7 +755,7 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
                   const total = pnl + divs; // 배당 포함 손익
                   const totalPct = cost > 0 ? (total / cost) * 100 : 0;
                   const totalTone = value <= 0 ? 'text-zinc-400' : total >= 0 ? 'text-mint-300' : 'text-rose-300';
-                  const won = (v: number) => `₩${Math.round(v).toLocaleString('ko-KR')}`;
+                  const won = (v: number) => fmtCcy(v, 'KRW');
                   const signed = (v: number) => `${v >= 0 ? '+' : '-'}${won(Math.abs(v))}`;
                   return (
                     <div className="surface-inset flex flex-col gap-4 p-5">
@@ -768,7 +767,7 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
                         <p className="num mt-1 text-3xl font-light tracking-tight text-white">{won(cost)}</p>
                         <p className="label-mono mt-1">
                           {hs.length}개 계좌 · 총 {qty.toLocaleString('ko-KR', { maximumFractionDigits: 4 })}주
-                          {assetDetailData.currency === 'USD' && ' · 현재 환율 기준'}
+                          {assetDetailData.currency !== 'KRW' && ' · 현재 환율 기준'}
                         </p>
                       </div>
                       <div className="grid grid-cols-2 gap-x-6 gap-y-3 border-t border-white/[0.06] pt-4 sm:grid-cols-4">
@@ -808,7 +807,7 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
                       <span className="label-mono">1년 배당금</span>
                     </div>
                     <p className="num text-lg font-medium text-mint-300">
-                      ₩{assetDetailData.totalAmount.toLocaleString('ko-KR', { maximumFractionDigits: 0 })}
+                      {fmtCcy(assetDetailData.totalAmount, 'KRW')}
                     </p>
                   </div>
                   <div className="surface-inset p-4">
@@ -837,7 +836,7 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
                   <div className="flex items-end gap-1 h-32">
                     {(() => {
                       // 비교할 달이 없어도 막대가 부풀지 않게 최소 $3(원화로) 기준으로 높이를 잡는다
-                      const maxVal = Math.max(...assetDetailData.monthlyChart.map(m => m.total), MIN_CHART_USD * exchangeRate, 1);
+                      const maxVal = Math.max(...assetDetailData.monthlyChart.map(m => m.total), MIN_CHART_USD * (rates.USD || 0), 1);
                       return assetDetailData.monthlyChart.map((item, idx) => {
                         const height = item.total > 0 ? Math.max((item.total / maxVal) * 100, 4) : 0;
                         const [, month] = item.month.split('-');
@@ -851,7 +850,7 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
                                     : 'bg-white/[0.08]'
                                 }`}
                                 style={{ height: item.total > 0 ? `${height}%` : '4px' }}
-                                title={`₩${item.total.toLocaleString('ko-KR', { maximumFractionDigits: 0 })}`}
+                                title={fmtCcy(item.total, 'KRW')}
                               />
                             </div>
                             <span className="label-mono !text-[9px]">{parseInt(month)}월</span>
@@ -878,13 +877,10 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
                           </div>
                           <div className="text-right">
                             <p className="num text-sm font-medium text-mint-300">
-                              ₩{h.marketValue.toLocaleString('ko-KR', { maximumFractionDigits: 0 })}
+                              {fmtCcy(h.marketValue, 'KRW')}
                             </p>
                             <p className="text-xs text-zinc-400">
-                              투자금 ₩{Math.round(h.costKRW).toLocaleString('ko-KR')} · 평단{' '}
-                              {assetDetailData.currency === 'USD'
-                                ? `$${h.avgPrice.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                                : `₩${h.avgPrice.toLocaleString('ko-KR', { maximumFractionDigits: 0 })}`}
+                              투자금 {fmtCcy(h.costKRW, 'KRW')} · 평단 {fmtCcy(h.avgPrice, assetDetailData.currency)}
                             </p>
                           </div>
                         </div>
@@ -898,7 +894,7 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
                   <h4 className="text-sm font-medium text-white mb-3">배당금 내역 ({assetDetailData.dividends.length}건)</h4>
                   <div className="space-y-2 max-h-48 overflow-y-auto">
                     {assetDetailData.dividends.map(div => {
-                      const amtKRW = div.currency === 'USD' ? div.amount * exchangeRate : div.amount;
+                      const amtKRW = toKRW(div.amount, div.currency, rates);
                       return (
                         <div key={div.id} className="flex items-center justify-between py-2 px-3 rounded-xl hover:bg-white/[0.05]">
                           <div className="flex items-center gap-3">
@@ -909,7 +905,7 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
                           </div>
                           <div className="text-right">
                             <span className="num text-sm font-medium text-mint-300">
-                              ₩{amtKRW.toLocaleString('ko-KR', { maximumFractionDigits: 0 })}
+                              {fmtCcy(amtKRW, 'KRW')}
                             </span>
                             {div.currency === 'USD' && (
                               <span className="text-xs text-zinc-500 ml-2">
@@ -965,11 +961,11 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
                 className={`grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-white/[0.04] px-4 py-2.5 text-left transition-colors ${active ? 'bg-mint-400/[0.08] shadow-[inset_3px_0_0_rgb(var(--c-mint-400))]' : 'hover:bg-white/[0.03]'}`}
               >
                 <span className="min-w-0">
-                  <span className={`block truncate text-[13px] ${active ? 'font-medium text-white' : 'text-zinc-100'}`}>{isKrTicker(r.ticker) ? r.name : r.ticker}</span>
-                  <span className="mt-0.5 block truncate font-mono text-[10.5px] text-zinc-500">{isKrTicker(r.ticker) ? r.ticker : r.name}</span>
+                  <span className={`block truncate text-[13px] ${active ? 'font-medium text-white' : 'text-zinc-100'}`}>{isKRTicker(r.ticker) ? r.name : r.ticker}</span>
+                  <span className="mt-0.5 block truncate font-mono text-[10.5px] text-zinc-500">{isKRTicker(r.ticker) ? r.ticker : r.name}</span>
                 </span>
                 <span className="text-right">
-                  <span className="num block text-[13px] text-mint-300">₩{r.totalKRW.toLocaleString('ko-KR', { maximumFractionDigits: 0 })}</span>
+                  <span className="num block text-[13px] text-mint-300">{fmtCcy(r.totalKRW, 'KRW')}</span>
                   <span className="num mt-0.5 block text-[10.5px] text-zinc-500">{r.count}회 · {new Date(r.lastDate).toLocaleDateString('ko-KR', { year: '2-digit', month: 'numeric', day: 'numeric' })}</span>
                 </span>
               </button>
@@ -1213,7 +1209,7 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
                     .map((d) => {
                       const net = d.amount - (d.tax || 0);
                       const day = new Date(d.date);
-                      return `${day.getMonth() + 1}/${day.getDate()} ${d.currency === 'KRW' ? `₩${Math.round(net).toLocaleString('ko-KR')}` : `$${net.toFixed(2)}`}${d.notes ? ` (${d.notes})` : ''}`;
+                      return `${day.getMonth() + 1}/${day.getDate()} ${fmtCcy(net, d.currency)}${d.notes ? ` (${d.notes})` : ''}`;
                     })
                     .join(', ')}
                   . 온주·소수점처럼 나눠 받은 거면 그대로 기록하세요 — 보유 수량 확인은 합쳐서 봅니다 (메모에 '온주'·'소수점'을 적어 두면 구분하기 좋아요). 같은 배당을 두 번 넣는 거라면 기록하지 마세요.
@@ -1327,10 +1323,7 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
                       <div className="flex items-center gap-3">
                         <div className="text-right">
                           <p className="num text-lg font-medium text-mint-300">
-                            ₩{(dividend.currency === 'USD'
-                              ? dividend.amount * exchangeRate
-                              : dividend.amount
-                            ).toLocaleString('ko-KR', { maximumFractionDigits: 0 })}
+                            {fmtCcy(toKRW(dividend.amount, dividend.currency, rates), 'KRW')}
                           </p>
                           {dividend.currency === 'USD' && (
                             <p className="text-xs text-zinc-500">
