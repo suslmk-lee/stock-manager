@@ -94,8 +94,7 @@ func (s *TickerService) GetDividendEvents(ticker string) ([]DividendEvent, error
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-	client := &http.Client{Timeout: 20 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := yahooClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch dividend events: %w", err)
 	}

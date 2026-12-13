@@ -11,6 +11,7 @@ import (
 	"stock-manager/models"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const signalEventRetention = 500
@@ -94,13 +95,13 @@ func metLabels(it SignalItem, only map[string]bool) []string {
 }
 
 // DiffSignals 는 순수 함수: 이전 상태와 현재 리포트 항목을 비교해 이벤트와 새 상태를 만든다.
-// baseline 이 true 이면 이벤트 없이 상태만 만든다. NO_PRICE 항목은 무시한다.
+// baseline 이 true 이면 이벤트 없이 상태만 만든다. NO_PRICE 항목과 이번에 데이터를 다 받지 못한 항목은 무시한다.
 func DiffSignals(items []SignalItem, prev map[uint]models.SignalState, baseline bool,
 	set models.NotificationSetting, now time.Time) ([]models.SignalEvent, []models.SignalState) {
 	var events []models.SignalEvent
 	var states []models.SignalState
 	for _, it := range items {
-		if it.Action == SignalNoPrice {
+		if it.Action == SignalNoPrice || it.dataGap {
 			continue
 		}
 		codes := metCodes(it)
@@ -222,6 +223,12 @@ func (s *SignalService) recordReport(report *SignalReport) ([]models.SignalEvent
 		set, err := s.loadNotificationSetting(tx)
 		if err != nil {
 			return err
+		}
+		// 여러 프로세스(앱·서버)가 같은 옛 상태를 읽고 같은 이벤트를 넣지 않게 설정 행을 잠근다 — SQLite 는 FOR UPDATE 가 없다
+		if tx.Dialector.Name() == "postgres" {
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", 1).First(&set).Error; err != nil {
+				return err
+			}
 		}
 		var stored []models.SignalState
 		if err := tx.Find(&stored).Error; err != nil {

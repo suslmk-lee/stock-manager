@@ -151,7 +151,10 @@ func TestReturnBasisAndFxEffect(t *testing.T) {
 	run := func(in SignalAssetInput, c SignalContext) SignalItem {
 		return BuildSignalReport([]SignalAssetInput{in}, 1500, sigNow, c).Items[0]
 	}
-	tp := ruleWith(func(r *models.SignalRuleConfig) { r.TakeProfitEnabled, r.TakeProfitPct = true, 100; r.FxHistorical = true })
+	tp := ruleWith(func(r *models.SignalRuleConfig) {
+		r.TakeProfitEnabled, r.TakeProfitPct = true, 100
+		r.FxHistorical = true
+	})
 
 	it := run(usdAsset(tp, 1), ctx)
 	// 현재 환율: MV 225000, cost 150000 -> 50%. 환율 반영: cost 100000 -> 125%

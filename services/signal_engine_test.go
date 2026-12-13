@@ -12,7 +12,9 @@ var sigNow = time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 
 func approx(a, b float64) bool { return math.Abs(a-b) < 1e-6 }
 
-func noRules() models.SignalRuleConfig { return models.SignalRuleConfig{SellMode: "any", BuyMode: "any"} }
+func noRules() models.SignalRuleConfig {
+	return models.SignalRuleConfig{SellMode: "any", BuyMode: "any"}
+}
 
 func krwAsset(id uint, price, qty, avg float64, rule models.SignalRuleConfig) SignalAssetInput {
 	return SignalAssetInput{
@@ -321,5 +323,42 @@ func TestRuleSourceAndSorting(t *testing.T) {
 	}
 	if r.USDKRW != 1000 || r.GeneratedAt != sigNow.Format(time.RFC3339) {
 		t.Error("meta")
+	}
+}
+
+// 도쿄 상장(.T)·펀드는 달러가 아니다 — 엔화는 엔화 환율로 원화 평가하고, 환율을 모르면 시세 없음으로 둔다
+func TestJPYHoldingValuedInKRW(t *testing.T) {
+	if CurrencyForTicker("2621.T") != "JPY" || CurrencyForTicker("FUND:K55301BU6139") != "KRW" {
+		t.Fatal("티커로 본 통화")
+	}
+	rule := models.SignalRuleConfig{SellMode: "any", BuyMode: "any",
+		WeightEnabled: true, TargetWeightPct: 50, WeightBandPct: 5,
+		BuyDipEnabled: true, BuyDipPct: -10, BuyQtyEnabled: true, BuyQtyMode: "amount", BuyQtyAmountKRW: 1_000_000}
+	jp := SignalAssetInput{AssetID: 1, Ticker: "2621.T", Name: "iShares 20+", Price: 1400, // 시세 통화가 비어도 티커로 엔화
+		Holdings: []SignalHoldingInput{{AccountID: 1, AccountType: models.AccountTypeGeneral, Quantity: 200, AvgPrice: 1600}},
+		Rule:     rule, RuleSource: "default"}
+	kr := krwAsset(2, 2_604_000, 1, 2_604_000, noRules()) // 같은 금액의 국내 종목 — 비중 50:50
+	r := BuildSignalReport([]SignalAssetInput{jp, kr}, 1000, sigNow, SignalContext{Rates: map[string]float64{"JPY": 9.3}})
+	var it SignalItem
+	for _, x := range r.Items {
+		if x.AssetID == 1 {
+			it = x
+		}
+	}
+	// 200주 × ¥1,400 × 9.3 = ₩2,604,000 (엔화를 원화로 보면 280,000원이라 비중 미달이 뜨고 714주를 권했다)
+	if it.Currency != "JPY" || !approx(it.MarketValueKRW, 2_604_000) || !approx(it.WeightPct, 50) {
+		t.Fatalf("평가 = %s %v %v", it.Currency, it.MarketValueKRW, it.WeightPct)
+	}
+	for _, c := range it.BuyChecks {
+		if c.Code == "weight_under" && c.Met {
+			t.Fatal("비중 미달이 뜨면 안 됨")
+		}
+	}
+	// 평단 대비 −12.5% 로 매수 — ₩1,000,000 ÷ 1주 ₩13,020 = 76주
+	if it.Action != SignalBuy || it.SuggestedBuyQty != 76 {
+		t.Fatalf("매수 제안 = %s %v", it.Action, it.SuggestedBuyQty)
+	}
+	if got := evalOne(t, jp); got.Action != SignalNoPrice || got.MarketValueKRW != 0 {
+		t.Fatalf("엔화 환율을 모르면 시세 없음: %s %v", got.Action, got.MarketValueKRW)
 	}
 }

@@ -255,3 +255,23 @@ func TestNotificationSettings(t *testing.T) {
 		t.Fatalf("%+v", s2)
 	}
 }
+
+// 일봉·펀더멘털을 잠깐 못 받아 매수가 관망으로 바뀌어도 상태를 저장하지 않는다 — 다음 점검에 다시 매수가 되며 '매수 검토로 전환' 알림이 되풀이되지 않게
+func TestRecordReportSkipsDataGap(t *testing.T) {
+	svc, db := newAlertSvc(t)
+	buy := reportOf(item(1, SignalBuy, nil, []SignalCheck{chk("buy_dip", "평단 대비 하락", true)}))
+	if _, err := svc.recordReport(buy); err != nil { // 첫 기록은 기준선
+		t.Fatal(err)
+	}
+	gap := item(1, SignalHold, nil, []SignalCheck{chk("buy_dip", "평단 대비 하락", false)})
+	gap.dataGap = true
+	for _, r := range []*SignalReport{reportOf(gap), buy} {
+		if ev, err := svc.recordReport(r); err != nil || len(ev) != 0 {
+			t.Fatalf("이벤트가 생기면 안 됨: %+v %v", ev, err)
+		}
+	}
+	var st models.SignalState
+	if db.First(&st, "asset_id = ?", 1); st.Action != SignalBuy {
+		t.Fatalf("저장된 상태 = %+v", st)
+	}
+}

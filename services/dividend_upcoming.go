@@ -163,11 +163,15 @@ func (s *DividendScoreService) GetUpcoming(days int, fxNow func(ccy string) floa
 					continue
 				}
 				name, broker := acctName(acc)
+				t := tax
+				if divTaxFree(accByID[acc]) {
+					t = 0
+				}
 				add(UpcomingDividend{
 					Kind: UpcomingForecast, AssetID: a.asset.ID, Ticker: a.asset.Ticker, AssetName: a.asset.Name,
 					AccountID: acc, AccountName: name, AccountBroker: broker,
 					ExDate: exDay, PerShare: f.Amount, Quantity: qty, Currency: ccy,
-					ExpectedNet: math.Round(f.Amount*qty*(1-tax)*100) / 100, Estimated: true,
+					ExpectedNet: math.Round(f.Amount*qty*(1-t)*100) / 100, Estimated: true,
 				}, f.Date)
 			}
 		}

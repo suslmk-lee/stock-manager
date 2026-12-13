@@ -138,17 +138,8 @@ func computeZone(ticker string, points []PricePoint, divs []DividendEvent) (mode
 	z.Low1y, z.High1y = s1[0], s1[len(s1)-1]
 	z.FromHigh = round2((cur/z.High1y - 1) * 100)
 	// 1년 일간 변동성 (연율 %)
-	var rs, rss float64
-	m := 0
-	for i := max(1, n-zoneYearCloses); i < n; i++ {
-		r := math.Log(closes[i] / closes[i-1])
-		rs += r
-		rss += r * r
-		m++
-	}
-	if m > 1 {
-		mean := rs / float64(m)
-		z.Vol = round2(math.Sqrt(math.Max(0, rss/float64(m)-mean*mean)*zoneYearCloses) * 100)
+	if v, ok := AnnualVolatility(ps, time.Unix(ps[n-1].Time, 0)); ok {
+		z.Vol = round2(v * 100)
 	}
 	z.Great = priceRound(zoneQuantile(s3, 0.1), ccy)
 	z.Good = priceRound(zoneQuantile(s3, 0.2), ccy)

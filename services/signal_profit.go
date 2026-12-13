@@ -130,7 +130,7 @@ func peakCloseSince(points []PricePoint, since time.Time, now time.Time) (float6
 	if peak <= 0 {
 		return 0, ""
 	}
-	return peak, time.Unix(peakT, 0).In(time.FixedZone("KST", kstOffsetSec)).Format("2006-01-02")
+	return peak, time.Unix(peakT, 0).In(kst).Format("2006-01-02")
 }
 
 // annualizedReturnPct 는 보유 기간 수익률을 1년 기준으로 환산한다 (복리).

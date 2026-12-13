@@ -13,6 +13,9 @@ import (
 	"golang.org/x/sync/singleflight"
 )
 
+// yahooClient: 응답 없는 연결이 영원히 붙잡지 않게 — 같은 종목을 기다리는 호출(single-flight)까지 모두 멈춘다
+var yahooClient = &http.Client{Timeout: 20 * time.Second}
+
 type priceCacheEntry struct {
 	Price     *CurrentPrice
 	FetchedAt time.Time
@@ -146,8 +149,7 @@ func (s *TickerService) GetTickerInfo(ticker string) (*TickerInfo, error) {
 
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
 
-	client := &http.Client{}
-	resp, err := client.Do(req)
+	resp, err := yahooClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch ticker info: %w", err)
 	}
@@ -302,8 +304,7 @@ func (s *TickerService) fetchPrice(ticker string) (*CurrentPrice, error) {
 
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
 
-	client := &http.Client{}
-	resp, err := client.Do(req)
+	resp, err := yahooClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch price: %w", err)
 	}
@@ -410,8 +411,7 @@ func yahooPriceHistory(ticker, rangeStr, interval string) (*PriceHistory, error)
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
 
-	client := &http.Client{}
-	resp, err := client.Do(req)
+	resp, err := yahooClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch price history: %w", err)
 	}
@@ -512,8 +512,7 @@ func (s *TickerService) SearchTicker(query string) ([]TickerInfo, error) {
 
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
 
-	client := &http.Client{}
-	resp, err := client.Do(req)
+	resp, err := yahooClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("failed to search ticker: %w", err)
 	}

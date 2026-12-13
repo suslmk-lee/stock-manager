@@ -22,10 +22,10 @@ func TestResolveCurrency(t *testing.T) {
 }
 
 func TestToKRWIgnoresUSDForKoreanTicker(t *testing.T) {
-	if got := toKRW(24_738, "USD", "379800.KS", 1350); got != 24_738 {
+	if got := toKRW(24_738, "USD", "379800.KS", 1350, nil); got != 24_738 {
 		t.Errorf("국내 상장 종목 금액에 환율이 곱해졌다: %v", got)
 	}
-	if got := toKRW(10, "USD", "AAPL", 1350); got != 13_500 {
+	if got := toKRW(10, "USD", "AAPL", 1350, nil); got != 13_500 {
 		t.Errorf("미국 종목 환산이 틀렸다: %v", got)
 	}
 }

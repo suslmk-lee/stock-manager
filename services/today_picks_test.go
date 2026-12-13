@@ -348,3 +348,14 @@ func TestFxFeeWindow(t *testing.T) {
 		t.Fatal("HasFxFee")
 	}
 }
+
+// 엔화 종목 1주(제안 없음)는 엔진이 원화로 바꾼 1주 값으로 원화 예수금과 견준다 — ¥1,400 을 1,400원으로 보지 않게
+func TestPickAccountJPYOneShare(t *testing.T) {
+	it := SignalItem{Ticker: "2621.T", CurrentPrice: 1400, Quantity: 200, MarketValueKRW: 2_604_000,
+		Accounts: []SignalAccountBreakdown{{AccountID: 1}}}
+	accounts := map[uint]models.Account{1: {ID: 1, Name: "위탁"}}
+	a := pickAccount(it, accounts, map[uint]CashBalance{1: {KRW: 5000}}, 1400)
+	if a == nil || a.Currency != "KRW" || a.Need != 13020 || a.Short != 8020 {
+		t.Fatalf("엔화 1주 = %+v", a)
+	}
+}

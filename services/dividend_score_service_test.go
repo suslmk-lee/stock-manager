@@ -1,6 +1,7 @@
 package services
 
 import (
+	"errors"
 	"math"
 	"testing"
 	"time"
@@ -64,7 +65,7 @@ func TestDividendScoreRankingFlow(t *testing.T) {
 	}
 	svc.fetchHist = func([]string) map[string]*PriceHistory {
 		pts := dsFlatCloses(dsDay("2023-01-01"), dsDay("2026-11-12"), 25)
-		return map[string]*PriceHistory{"GROW": {Points: pts}, "CUTX": {Points: pts}, "NODV": {Points: pts}}
+		return map[string]*PriceHistory{"GROW": {Points: pts}, "CUTX": {Points: pts}, "NODV": {Points: pts}, "MIDM": {Points: pts}}
 	}
 	// 내 배당 기록: GROW 2026-09 회차만 적었다 → 2025-12·2026-03·2026-06 회차는 기록 누락
 	db.Create(&models.Dividend{AccountID: acc.ID, AssetID: grow.ID, Date: dsDay("2026-09-30"), Amount: 6, Currency: "USD", IsReceived: true})
@@ -234,7 +235,7 @@ func TestDividendScorePosition(t *testing.T) {
 	db.Create(&models.Transaction{AccountID: b.ID, AssetID: x.ID, Type: models.TransactionTypeBuy, Date: dsDay("2025-07-01"), Price: 40, Quantity: 2})
 	db.Create(&models.Holding{AccountID: a.ID, AssetID: x.ID, Quantity: 5, AveragePrice: 30})
 	db.Create(&models.Holding{AccountID: b.ID, AssetID: x.ID, Quantity: 2, AveragePrice: 40})
-	db.Create(&models.Dividend{AccountID: a.ID, AssetID: x.ID, Date: dsDay("2022-12-20"), Amount: 9, Currency: "USD", IsReceived: true})          // 다 팔기 전 — 뺀다
+	db.Create(&models.Dividend{AccountID: a.ID, AssetID: x.ID, Date: dsDay("2022-12-20"), Amount: 9, Currency: "USD", IsReceived: true})         // 다 팔기 전 — 뺀다
 	db.Create(&models.Dividend{AccountID: a.ID, AssetID: x.ID, Date: dsDay("2025-06-20"), Amount: 5, Tax: 1, Currency: "USD", IsReceived: true}) // 세후 4
 	db.Create(&models.Dividend{AccountID: b.ID, AssetID: x.ID, Date: dsDay("2026-06-20"), Amount: 2, Currency: "usd", IsReceived: true})         // 최근 12개월
 	db.Create(&models.Dividend{AccountID: b.ID, AssetID: x.ID, Date: dsDay("2026-10-20"), Amount: 3, Currency: "USD", IsReceived: false})        // 아직 안 받음 — 뺀다
@@ -307,5 +308,53 @@ func TestDividendScoreFormulaUpgrade(t *testing.T) {
 		if want := sn.Month != "2026-11" && sn.Month != "2026-10"; sn.Estimated != want {
 			t.Fatalf("'추정' 여부가 바뀌었다: %+v", sn)
 		}
+	}
+}
+
+// 종가나 시장 배당 이력을 받지 못한 종목은 그달 점수를 저장하지 않는다 — 한 번 저장하면 그달 내내 다시 계산하지 않아 실패가 남는다
+func TestDividendScoreSkipsFailedFetch(t *testing.T) {
+	svc, db := newDivScoreFixture(t)
+	acc := models.Account{Name: "토스", Broker: "토스증권", MarketType: models.MarketTypeInternational, Currency: "USD"}
+	db.Create(&acc)
+	a := models.Asset{Ticker: "GROW", Name: "Grower ETF", Type: models.AssetTypeStock}
+	db.Create(&a)
+	db.Create(&models.Holding{AccountID: acc.ID, AssetID: a.ID, Quantity: 10, AveragePrice: 20})
+	db.Create(&models.Transaction{AccountID: acc.ID, AssetID: a.ID, Type: models.TransactionTypeBuy, Date: dsDay("2023-01-10"), Price: 20, Quantity: 10})
+	var market []DividendEvent
+	for _, e := range quarterly(dsDay("2021-12-15"), 20, 0.5, 0.10) {
+		market = append(market, DividendEvent{Time: e.Date.Unix(), Amount: e.Amount})
+		if e.Date.After(dsDay("2023-02-01")) { // 내 배당 기록 — 시장 이력이 없으면 이것으로라도 점수가 나온다
+			db.Create(&models.Dividend{AccountID: acc.ID, AssetID: a.ID, Date: e.Date.AddDate(0, 0, 10), Amount: e.Amount * 10, Currency: "USD", IsReceived: true})
+		}
+	}
+	tk := NewTickerService()
+	evDown := true
+	tk.divEvCache.fetch = func(string) ([]DividendEvent, error) {
+		if evDown {
+			return nil, errors.New("down")
+		}
+		return market, nil
+	}
+	svc.ticker = tk
+	hist := map[string]*PriceHistory{"GROW": {Points: dsFlatCloses(dsDay("2023-01-01"), dsDay("2026-11-12"), 25)}}
+	svc.fetchHist = func([]string) map[string]*PriceHistory { return hist }
+	window := recentMonths(svc.clock(), divScoreMonths)
+	rows := func() (n int64) {
+		db.Model(&models.DividendScoreSnapshot{}).Count(&n)
+		return n
+	}
+	// 시장 배당 이력 실패 → 저장 안 함 (이번 달 '배당 없음'으로 넘기지도 않음)
+	if err := svc.ensureMonths(window); err != nil || rows() != 0 {
+		t.Fatalf("배당 이력 실패에도 저장됨: %d %v", rows(), err)
+	}
+	// 배당 이력은 받았지만 종가 실패 → 저장 안 함
+	evDown, hist = false, map[string]*PriceHistory{}
+	if err := svc.ensureMonths(window); err != nil || rows() != 0 {
+		t.Fatalf("종가 실패에도 저장됨: %d %v", rows(), err)
+	}
+	// 둘 다 받으면 그때 12달 모두
+	hist = map[string]*PriceHistory{"GROW": {Points: dsFlatCloses(dsDay("2023-01-01"), dsDay("2026-11-12"), 25)}}
+	if err := svc.ensureMonths(window); err != nil || rows() != 12 {
+		t.Fatalf("다시 받으면 저장돼야 함: %d %v", rows(), err)
 	}
 }
