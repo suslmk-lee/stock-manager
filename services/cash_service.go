@@ -40,6 +40,7 @@ type CashService struct {
 
 	// 시험용 주입 (nil 이면 실제 조회)
 	fxHistory func() (*PriceHistory, error)
+	fxFor     func(ccy string) func(time.Time) float64 // 달러 밖 외화 (엔화 등)
 	prices    func(tickers []string) map[string]float64
 	now       func() time.Time
 }
@@ -72,6 +73,20 @@ func (s *CashService) fxLookup() func(time.Time) float64 {
 	}
 	return NewFxLookup(h, 0)
 }
+
+// fxLookupFor: 날짜별 외화(엔화 등) 1단위의 원화 값 (못 구하면 nil 또는 0)
+func (s *CashService) fxLookupFor(ccy string) func(time.Time) float64 {
+	switch {
+	case s.fxFor != nil:
+		return s.fxFor(ccy)
+	case s.ticker != nil:
+		return s.ticker.FxLookupFor(ccy, 0)
+	}
+	return nil
+}
+
+// unscopedAsset: 지운 종목의 지난 매매·배당도 그 종목으로 읽는다 (빠지면 티커가 비어 달러로 셈한다)
+func unscopedAsset(db *gorm.DB) *gorm.DB { return db.Unscoped() }
 
 func (s *CashService) currentPrices(tickers []string) map[string]float64 {
 	if s.prices != nil {
@@ -170,11 +185,11 @@ func (s *CashService) flows(account *models.Account) ([]CashFlow, error) {
 		return nil, err
 	}
 	var txs []models.Transaction
-	if err := s.db.Preload("Asset").Where("account_id = ?", account.ID).Find(&txs).Error; err != nil {
+	if err := s.db.Preload("Asset", unscopedAsset).Where("account_id = ?", account.ID).Find(&txs).Error; err != nil {
 		return nil, err
 	}
 	var divs []models.Dividend
-	if err := s.db.Preload("Asset").Where("account_id = ? AND is_received = ?", account.ID, true).Find(&divs).Error; err != nil {
+	if err := s.db.Preload("Asset", unscopedAsset).Where("account_id = ? AND is_received = ?", account.ID, true).Find(&divs).Error; err != nil {
 		return nil, err
 	}
 	return s.flowsOf(account, entries, txs, divs)
@@ -213,7 +228,23 @@ func (s *CashService) flowsOf(account *models.Account, entries []models.CashEntr
 	}
 
 	// 원화로 바로(KRW) 계좌면 달러 금액을 그날 환율(+수수료)로 원화로 — 나가는 돈은 비싸게, 들어오는 돈은 싸게
+	// 엔화 등 원화·달러 밖 통화는 예수금이 없으므로 계좌 구성과 상관없이 그날 환율로 원화에서 (안 바꾸면 잔액에서 빠진다)
+	otherFx := map[string]func(time.Time) float64{}
+	missingFx := ""
 	settle := func(ccy string, amount float64, d time.Time) (string, float64, float64) {
+		if ccy != "KRW" && ccy != "USD" {
+			look, ok := otherFx[ccy]
+			if !ok {
+				look = s.fxLookupFor(ccy)
+				otherFx[ccy] = look
+			}
+			if look == nil || !(look(d) > 0) {
+				missingFx = ccy
+				return ccy, amount, 0
+			}
+			fx := withFxFee(look(d), fee, amount < 0)
+			return "KRW", amount * fx, fx
+		}
 		if settleKRW && ccy == "USD" {
 			fx := withFxFee(fxAt(d), fee, amount < 0)
 			return "KRW", amount * fx, fx
@@ -274,6 +305,9 @@ func (s *CashService) flowsOf(account *models.Account, entries []models.CashEntr
 			Date: dayString(d.Date), Kind: "dividend", Currency: c, Amount: amt, Fx: fx,
 			Label: assetLabel(d.Asset), Detail: "배당 (세후)", order: cashKindOrder["dividend"], seq: d.ID,
 		})
+	}
+	if missingFx != "" {
+		return nil, fmt.Errorf("%s 를 원화로 바꿀 환율을 가져오지 못했습니다", missingFx)
 	}
 
 	sort.SliceStable(out, func(i, j int) bool {
@@ -480,7 +514,7 @@ func (s *CashService) GetSummary(accountID uint) (*CashSummary, error) {
 		return nil, err
 	}
 	fx := s.currentFx()
-	today := todayKST(s.clock())
+	today := kstDateString(s.clock())
 	sum := &CashSummary{Account: *acc, CashBalance: balanceOf(acc.ID, flows, fx, today), UsdKrw: fx}
 	sum.Pending = pendingSells(flows, today)
 
@@ -499,15 +533,22 @@ func (s *CashService) GetSummary(accountID uint) (*CashSummary, error) {
 				ok = false
 				break
 			}
-			v := p * h.Quantity
-			if tickerCurrency(h.Asset.Ticker) == "USD" {
-				if fx <= 0 {
-					ok = false
-					break
+			rate := 1.0
+			switch ccy := tickerCurrency(h.Asset.Ticker); ccy {
+			case "KRW":
+			case "USD":
+				rate = fx
+			default: // 엔화 등은 그 통화의 원화 환율로
+				rate = 0
+				if look := s.fxLookupFor(ccy); look != nil {
+					rate = look(s.clock())
 				}
-				v *= fx
 			}
-			val += v
+			if !(rate > 0) {
+				ok = false
+				break
+			}
+			val += p * h.Quantity * rate
 		}
 		if ok {
 			sum.StockValueKRW = ptr(math.Round(val))
@@ -533,7 +574,7 @@ func (s *CashService) GetBalances() ([]CashBalance, float64, error) {
 		return nil, 0, err
 	}
 	fx := s.currentFx()
-	today := todayKST(s.clock())
+	today := kstDateString(s.clock())
 	recs, err := s.loadAllRecords()
 	if err != nil {
 		return nil, 0, err
@@ -563,11 +604,11 @@ func (s *CashService) loadAllRecords() (*cashRecords, error) {
 		return nil, err
 	}
 	var txs []models.Transaction
-	if err := s.db.Preload("Asset").Find(&txs).Error; err != nil {
+	if err := s.db.Preload("Asset", unscopedAsset).Find(&txs).Error; err != nil {
 		return nil, err
 	}
 	var divs []models.Dividend
-	if err := s.db.Preload("Asset").Where("is_received = ?", true).Find(&divs).Error; err != nil {
+	if err := s.db.Preload("Asset", unscopedAsset).Where("is_received = ?", true).Find(&divs).Error; err != nil {
 		return nil, err
 	}
 	r := &cashRecords{entries: map[uint][]models.CashEntry{}, txs: map[uint][]models.Transaction{}, divs: map[uint][]models.Dividend{}}
@@ -693,7 +734,7 @@ type CashEntryRequest struct {
 func parseCashDate(s string, now time.Time) (time.Time, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
-		s = todayKST(now)
+		s = kstDateString(now)
 	}
 	d, ok := parseDay(s)
 	if !ok {
@@ -834,7 +875,7 @@ func (s *CashService) BalanceKRW(accountID uint) (float64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return balanceOf(acc.ID, flows, 0, todayKST(s.clock())).KRW, nil
+	return balanceOf(acc.ID, flows, 0, kstDateString(s.clock())).KRW, nil
 }
 
 func (s *CashService) reconcile(accountID uint, req CashReconcileRequest, interestLabel string) (*models.CashEntry, error) {

@@ -1,6 +1,7 @@
 package services
 
 import (
+	"errors"
 	"fmt"
 	"stock-manager/database"
 	"stock-manager/models"
@@ -17,6 +18,13 @@ func NewHoldingService() *HoldingService {
 		db: database.GetDB(),
 	}
 }
+
+// NewHoldingServiceWithDB 는 지정한 DB 로 동작하는 서비스를 만든다 (테스트용).
+func NewHoldingServiceWithDB(db *gorm.DB) *HoldingService {
+	return &HoldingService{db: db}
+}
+
+var errNegativeHolding = errors.New("quantity and average price cannot be negative")
 
 type HoldingWithDetails struct {
 	models.Holding
@@ -128,6 +136,9 @@ func (s *HoldingService) GetPortfolioAllocation() (map[string]float64, error) {
 }
 
 func (s *HoldingService) CreateHolding(accountID uint, assetID uint, quantity float64, averagePrice float64) (*models.Holding, error) {
+	if quantity < 0 || averagePrice < 0 {
+		return nil, errNegativeHolding
+	}
 	// 동일 계좌에 이미 보유 중인지 확인
 	var existingHolding models.Holding
 	err := s.db.Where("account_id = ? AND asset_id = ?", accountID, assetID).First(&existingHolding).Error
@@ -150,13 +161,25 @@ func (s *HoldingService) CreateHolding(accountID uint, assetID uint, quantity fl
 }
 
 func (s *HoldingService) UpdateHolding(id uint, quantity float64, averagePrice float64) (*models.Holding, error) {
+	return s.PatchHolding(id, &quantity, &averagePrice)
+}
+
+// PatchHolding 은 보낸 값만 바꾼다 (nil 이면 지금 값 그대로).
+func (s *HoldingService) PatchHolding(id uint, quantity, averagePrice *float64) (*models.Holding, error) {
+	if (quantity != nil && *quantity < 0) || (averagePrice != nil && *averagePrice < 0) {
+		return nil, errNegativeHolding
+	}
 	var holding models.Holding
 	if err := s.db.First(&holding, id).Error; err != nil {
 		return nil, fmt.Errorf("holding not found: %w", err)
 	}
 
-	holding.Quantity = quantity
-	holding.AveragePrice = averagePrice
+	if quantity != nil {
+		holding.Quantity = *quantity
+	}
+	if averagePrice != nil {
+		holding.AveragePrice = *averagePrice
+	}
 
 	if err := s.db.Save(&holding).Error; err != nil {
 		return nil, fmt.Errorf("failed to update holding: %w", err)

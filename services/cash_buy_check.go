@@ -127,11 +127,11 @@ func (s *CashService) CheckBuy(accountID uint, req BuyCashRequest) (*BuyCashChec
 		return nil, ErrCashNotFound
 	}
 	var txs []models.Transaction
-	if err := s.db.Preload("Asset").Where("account_id = ?", acc.ID).Find(&txs).Error; err != nil {
+	if err := s.db.Preload("Asset", unscopedAsset).Where("account_id = ?", acc.ID).Find(&txs).Error; err != nil {
 		return nil, err
 	}
 	var divs []models.Dividend
-	if err := s.db.Preload("Asset").Where("account_id = ? AND is_received = ?", acc.ID, true).Find(&divs).Error; err != nil {
+	if err := s.db.Preload("Asset", unscopedAsset).Where("account_id = ? AND is_received = ?", acc.ID, true).Find(&divs).Error; err != nil {
 		return nil, err
 	}
 	day := dayString(date)

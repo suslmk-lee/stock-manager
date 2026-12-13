@@ -130,3 +130,24 @@ func TestContributionEditOpenings(t *testing.T) {
 		t.Fatalf("시작 잔고 입금 = %+v", ds)
 	}
 }
+
+// 시작 잔고 뒤에 판 기록이 있어도 시작 잔고를 고칠 수 있다 (지우고 다시 만들지 않고 그 매수를 고친다)
+func TestContributionEditOpeningWithLaterSell(t *testing.T) {
+	f := newContribFixture(t)
+	p, err := f.s.CreatePlan(ContributionPlanRequest{AccountID: f.acc.ID, Amount: 520840, MonthDay: 31, AutoFrom: "2026-11-15", StartedOn: "2026-11-14",
+		Items: []ContributionItemRequest{{AssetID: f.etf.ID, Weight: 100, OpeningQty: 20, OpeningAvg: 16862}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.txs.CreateTransaction(CreateTransactionRequest{AccountID: f.acc.ID, AssetID: f.etf.ID, Type: models.TransactionTypeSell,
+		Date: accDay("2026-11-20"), Price: 18000, Quantity: 15}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.UpdatePlan(p.ID, ContributionPlanRequest{Amount: 520840, MonthDay: 31, AutoFrom: "2026-11-15", StartedOn: "2026-11-14", Openings: true,
+		Items: []ContributionItemRequest{{AssetID: f.etf.ID, Weight: 100, OpeningQty: 18, OpeningAvg: 17000}}}); err != nil {
+		t.Fatal(err)
+	}
+	if h := f.holding(t, f.etf.ID); math.Abs(h.Quantity-3) > 1e-9 || math.Abs(h.AveragePrice-17000) > 1e-6 {
+		t.Fatalf("ETF 보유 = %v @ %v, want 3 @ 17000", h.Quantity, h.AveragePrice)
+	}
+}

@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"net/http"
-	"strconv"
 
 	"stock-manager/models"
 	"stock-manager/services"
@@ -51,9 +50,8 @@ func registerTransactionRoutes(api *gin.RouterGroup, s *Services) {
 		})
 
 		transactions.PUT("/:id", func(c *gin.Context) {
-			id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-			if err != nil {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid id"})
+			id, ok := parseProfileID(c, "id")
+			if !ok {
 				return
 			}
 			var req struct {
@@ -73,7 +71,7 @@ func registerTransactionRoutes(api *gin.RouterGroup, s *Services) {
 				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid date format"})
 				return
 			}
-			res, err := s.Transaction.UpdateTransaction(uint(id), services.CreateTransactionRequest{
+			res, err := s.Transaction.UpdateTransaction(id, services.CreateTransactionRequest{
 				Type:     models.TransactionType(req.Type),
 				Date:     parsedDate,
 				Price:    req.Price,
@@ -89,12 +87,11 @@ func registerTransactionRoutes(api *gin.RouterGroup, s *Services) {
 		})
 
 		transactions.DELETE("/:id", func(c *gin.Context) {
-			id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-			if err != nil {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid id"})
+			id, ok := parseProfileID(c, "id")
+			if !ok {
 				return
 			}
-			if err := s.Transaction.DeleteTransaction(uint(id)); err != nil {
+			if err := s.Transaction.DeleteTransaction(id); err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 				return
 			}

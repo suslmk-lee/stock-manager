@@ -452,3 +452,64 @@ func TestCashBalancesOverview(t *testing.T) {
 		t.Fatalf("empty = %+v", e)
 	}
 }
+
+// 지운 종목의 지난 매매도 그 종목 통화(원화)로 — 지운 뒤 원화 매매가 달러로 바뀌면 안 된다
+func TestCashDeletedAssetKeepsCurrency(t *testing.T) {
+	f := newCashFixture(t)
+	acc := f.account(t, "국내", models.SettleUSD)
+	sam := f.asset(t, "005930.KS")
+	f.svc.CreateEntry(acc.ID, CashEntryRequest{Currency: "KRW", Date: "2026-11-01", Kind: "deposit", Amount: 1000000})
+	f.tx(t, acc.ID, sam.ID, models.TransactionTypeBuy, "2026-11-02", 50000, 10, 0)
+	f.tx(t, acc.ID, sam.ID, models.TransactionTypeSell, "2026-11-03", 55000, 10, 0)
+	if err := f.db.Delete(&models.Asset{}, sam.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	bals, _, err := f.svc.GetBalances()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bals) != 1 || !cashNear(bals[0].KRW, 1050000) || bals[0].USD != 0 {
+		t.Fatalf("balances = %+v, want KRW 1,050,000 USD 0", bals)
+	}
+}
+
+// 원화로 바로 계좌의 엔화 종목 매수는 그날 엔화 환율로 원화 예수금에서 빠진다
+func TestCashKRWSettleYenTrade(t *testing.T) {
+	f := newCashFixture(t)
+	f.svc.fxFor = func(ccy string) func(time.Time) float64 {
+		if ccy != "JPY" {
+			return nil
+		}
+		return func(time.Time) float64 { return 9.5 }
+	}
+	acc := f.account(t, "원화", models.SettleKRW)
+	toyota := f.asset(t, "7203.T")
+	f.svc.CreateEntry(acc.ID, CashEntryRequest{Currency: "KRW", Date: "2026-11-01", Kind: "deposit", Amount: 5000000})
+	f.tx(t, acc.ID, toyota.ID, models.TransactionTypeBuy, "2026-11-02", 3000, 100, 0)
+	krw, err := f.svc.BalanceKRW(acc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cashNear(krw, 5000000-300000*9.5) {
+		t.Fatalf("KRW = %v, want %v", krw, 5000000-300000*9.5)
+	}
+}
+
+// 계좌 평가금: 엔화 종목은 엔화 환율로 원화로 바꾼다
+func TestCashSummaryYenHoldingValue(t *testing.T) {
+	f := newCashFixture(t)
+	f.svc.fxFor = func(ccy string) func(time.Time) float64 {
+		return func(time.Time) float64 { return map[string]float64{"JPY": 9.5}[ccy] }
+	}
+	f.svc.prices = func([]string) map[string]float64 { return map[string]float64{"7203.T": 3000} }
+	acc := f.account(t, "원화", models.SettleKRW)
+	toyota := f.asset(t, "7203.T")
+	f.db.Create(&models.Holding{AccountID: acc.ID, AssetID: toyota.ID, Quantity: 100, AveragePrice: 2800})
+	sum, err := f.svc.GetSummary(acc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.StockValueKRW == nil || *sum.StockValueKRW != 100*3000*9.5 {
+		t.Fatalf("stock value = %v, want %v", sum.StockValueKRW, 100*3000*9.5)
+	}
+}

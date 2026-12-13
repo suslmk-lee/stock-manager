@@ -80,7 +80,7 @@ func bonusDay(startedOn string, now time.Time) time.Time {
 	if d, ok := parseDay(startedOn); ok {
 		return d
 	}
-	d, _ := parseDay(todayKST(now))
+	d, _ := parseDay(kstDateString(now))
 	return d
 }
 
@@ -103,7 +103,7 @@ func (s *AccumulationService) krTradingDays(from string, now time.Time) []string
 	if !ok {
 		return nil
 	}
-	today := todayKST(now)
+	today := kstDateString(now)
 	for d := f; dayString(d) <= today; d = d.AddDate(0, 0, 1) {
 		if wd := d.Weekday(); wd != time.Saturday && wd != time.Sunday {
 			days = append(days, dayString(d))
@@ -165,7 +165,7 @@ func (s *AccumulationService) processFundPlan(p *models.AccumulationPlan, days [
 		processed = ds
 	}
 	if processed != "" && processed > p.ProcessedThrough {
-		s.db.Model(&models.AccumulationPlan{}).Where("id = ?", p.ID).Update("processed_through", processed)
+		s.db.Model(&models.AccumulationPlan{}).Where("id = ? AND COALESCE(processed_through, '') < ?", p.ID, processed).Update("processed_through", processed)
 		p.ProcessedThrough = processed
 	}
 }
