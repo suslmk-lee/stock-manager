@@ -29,6 +29,9 @@ export function ccyOfTicker(ticker?: string | null): string {
   return 'USD';
 }
 
+/** 배당 기록 통화: 달러 종목만 달러, 그 밖(원화·엔화 …)은 원화 — 엔화 배당은 원화로 바꿔 기록한다 */
+export const dividendCcyOfTicker = (ticker?: string | null) => (ccyOfTicker(ticker) === 'USD' ? 'USD' : 'KRW');
+
 /** 통화 이름 정리 — 원화·달러·엔화는 대문자로, 펜스(GBp) 같은 1/100 단위는 그대로 */
 export function normCcy(ccy?: string | null): string {
   const c = (ccy ?? '').trim();
@@ -95,6 +98,10 @@ export function toKRW(v: number, ccy: string | null | undefined, rates: FxRates)
   const r = rates[c];
   return r > 0 ? v * r : 0;
 }
+
+/** 배당 한 건의 세후 원화 (기록 금액 − 세금, 오늘 환율) — 배당 화면·연간 현황·종목 상세 합계가 함께 쓴다 */
+export const netDividendKRW = (d: { amount: number; tax?: number | null; currency?: string | null }, rates: FxRates) =>
+  toKRW(d.amount - (d.tax || 0), d.currency, rates);
 
 /** 통화 → 통화 (원화를 거쳐). 환율을 모르면 0 */
 export function convertCcy(v: number, from: string | null | undefined, to: string | null | undefined, rates: FxRates): number {

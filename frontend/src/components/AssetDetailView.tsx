@@ -8,6 +8,7 @@ import {
   LineChart, Line, AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer,
 } from 'recharts';
 import { accountDisplayName } from '../utils/accountLabel';
+import { ccyOfTicker, convertCcy, fmtCcy, loadFxRates } from '../utils/fx';
 
 interface AssetDetailViewProps {
   assetId: number;
@@ -18,19 +19,8 @@ interface AssetDetailViewProps {
   onClose: () => void;
 }
 
-const currencyOf = (ticker: string): 'KRW' | 'USD' => {
-  const t = (ticker || '').toUpperCase();
-  return t.endsWith('.KS') || t.endsWith('.KQ') ? 'KRW' : 'USD';
-};
-
-const formatMoney = (value: number, currency: string) => {
-  const symbol = currency === 'USD' ? '$' : '₩';
-  if (currency === 'USD')
-    return `${symbol}${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  return `${symbol}${Math.round(value).toLocaleString('ko-KR')}`;
-};
 const formatNumber = (n: number, d = 0) => n.toLocaleString('ko-KR', { maximumFractionDigits: d });
-const signed = (v: number, c: string) => `${v >= 0 ? '+' : ''}${formatMoney(v, c)}`;
+const signed = (v: number, c: string) => `${v >= 0 ? '+' : ''}${fmtCcy(v, c)}`;
 
 const RANGES = [
   { key: '1mo', label: '1M' },
@@ -42,7 +32,7 @@ const RANGES = [
 
 export default function AssetDetailView({ assetId, ticker, name, accountId, accountName, onClose }: AssetDetailViewProps) {
   const tc = useThemeColors();
-  const cur = currencyOf(ticker);
+  const cur = ccyOfTicker(ticker);
   const [loading, setLoading] = useState(true);
   const [range, setRange] = useState('6mo');
   const [priceHistory, setPriceHistory] = useState<PricePoint[]>([]);
@@ -60,7 +50,7 @@ export default function AssetDetailView({ assetId, ticker, name, accountId, acco
     (async () => {
       setLoading(true);
       try {
-        const [holdingsData, pnlData, divData, txData, priceData, snapData] = await Promise.all([
+        const [holdingsData, pnlData, divData, txData, priceData, snapData, usdKrw] = await Promise.all([
           apiClient.GetAllHoldings(),
           apiClient.GetAllRealizedPnL(),
           apiClient.GetAllDividends(),
@@ -69,6 +59,7 @@ export default function AssetDetailView({ assetId, ticker, name, accountId, acco
           accountId
             ? apiClient.GetSnapshotsByAccount(accountId)
             : apiClient.GetSnapshotsByAsset(assetId),
+          apiClient.GetUSDToKRW(),
         ]);
         if (cancelled) return;
 
@@ -78,13 +69,16 @@ export default function AssetDetailView({ assetId, ticker, name, accountId, acco
         const pnls = (pnlData as RealizedPnL[]).filter((p) => p.asset_id === assetId && inScope(p.account_id));
         const divs = (divData as Dividend[]).filter((d) => d.asset_id === assetId && inScope(d.account_id));
         const transactions = (txData as Transaction[]).filter((t) => inScope(t.account_id));
+        // 배당 기록 통화(엔화 종목도 원화로 적는다)를 종목 통화로 맞춰 손익과 더한다
+        const rates = await loadFxRates([cur, ...divs.map((d) => d.currency)], usdKrw as number);
+        if (cancelled) return;
 
         setStats({
           qty: holdings.reduce((s, h) => s + (h.quantity || 0), 0),
           costHolding: holdings.reduce((s, h) => s + (h.quantity || 0) * (h.average_price || 0), 0),
           realized: pnls.reduce((s, p) => s + (p.profit || 0), 0),
           costSold: pnls.reduce((s, p) => s + (p.buy_avg_price || 0) * (p.quantity || 0), 0),
-          dividend: divs.reduce((s, d) => s + ((d.amount || 0) - (d.tax || 0)), 0),
+          dividend: divs.reduce((s, d) => s + convertCcy((d.amount || 0) - (d.tax || 0), d.currency, cur, rates), 0),
         });
 
         setTxs(
@@ -115,7 +109,7 @@ export default function AssetDetailView({ assetId, ticker, name, accountId, acco
       }
     })();
     return () => { cancelled = true; };
-  }, [assetId, accountId, ticker]);
+  }, [assetId, accountId, ticker, cur]);
 
   // 주가 히스토리 (range 변경 시)
   useEffect(() => {
@@ -147,7 +141,9 @@ export default function AssetDetailView({ assetId, ticker, name, accountId, acco
   }));
 
   const pnlClass = (v: number) => (v >= 0 ? 'text-mint-400' : 'text-rose-300');
-  const yAxisFmt = (v: number) => (cur === 'USD' ? `$${v.toFixed(0)}` : `₩${Math.round(v).toLocaleString('ko-KR')}`);
+  const axisFmt = (c: string) => (v: number) => (c === 'USD' ? `$${v.toFixed(0)}` : fmtCcy(v, c));
+  // 스냅샷은 서버가 엔화 등을 그달 환율로 원화로 바꿔 준다 (달러·원화만 그대로)
+  const trendCcy = cur === 'USD' ? 'USD' : 'KRW';
 
   return (
     <Portal>
@@ -174,7 +170,7 @@ export default function AssetDetailView({ assetId, ticker, name, accountId, acco
 
           {/* 현재가 */}
           <div className="flex items-baseline gap-3 mb-4">
-            <span className="num text-3xl font-light tracking-tight text-white">{hasPrice ? formatMoney(curPrice, cur) : '—'}</span>
+            <span className="num text-3xl font-light tracking-tight text-white">{hasPrice ? fmtCcy(curPrice, cur) : '—'}</span>
             {hasPrice && price!.changePercent !== 0 && (
               <span className={`text-sm font-medium ${pnlClass(price!.changePercent)}`}>
                 {price!.changePercent > 0 ? '+' : ''}{price!.changePercent.toFixed(2)}%
@@ -208,11 +204,11 @@ export default function AssetDetailView({ assetId, ticker, name, accountId, acco
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={priceChart} margin={{ top: 5, right: 10, left: 0, bottom: 0 }}>
                   <XAxis dataKey="label" tick={{ fontSize: 10, fill: tc.axis }} minTickGap={40} axisLine={{ stroke: tc.grid }} tickLine={false} />
-                  <YAxis tick={{ fontSize: 10, fill: tc.axis }} domain={['auto', 'auto']} width={60} axisLine={false} tickLine={false} tickFormatter={yAxisFmt} />
+                  <YAxis tick={{ fontSize: 10, fill: tc.axis }} domain={['auto', 'auto']} width={60} axisLine={false} tickLine={false} tickFormatter={axisFmt(cur)} />
                   <Tooltip
                     contentStyle={tc.tooltip.contentStyle}
                     labelStyle={tc.tooltip.labelStyle} itemStyle={tc.tooltip.itemStyle}
-                    formatter={(v: number) => [formatMoney(v, cur), '종가']}
+                    formatter={(v: number) => [fmtCcy(v, cur), '종가']}
                   />
                   <Line type="monotone" dataKey="close" stroke={tc.accent} strokeWidth={2} dot={false} />
                 </LineChart>
@@ -229,8 +225,8 @@ export default function AssetDetailView({ assetId, ticker, name, accountId, acco
               <>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-3 text-sm">
                   <div><p className="label-mono mb-0.5">보유 수량</p><p className="num text-zinc-100 font-medium">{formatNumber(stats.qty, 4)}주</p></div>
-                  <div><p className="label-mono mb-0.5">평단가</p><p className="num text-zinc-100 font-medium">{stats.qty > 0 ? formatMoney(stats.costHolding / stats.qty, cur) : '—'}</p></div>
-                  <div><p className="label-mono mb-0.5">평가금</p><p className="num text-zinc-100 font-medium">{hasPrice && stats.qty > 0 ? formatMoney(marketValue, cur) : '—'}</p></div>
+                  <div><p className="label-mono mb-0.5">평단가</p><p className="num text-zinc-100 font-medium">{stats.qty > 0 ? fmtCcy(stats.costHolding / stats.qty, cur) : '—'}</p></div>
+                  <div><p className="label-mono mb-0.5">평가금</p><p className="num text-zinc-100 font-medium">{hasPrice && stats.qty > 0 ? fmtCcy(marketValue, cur) : '—'}</p></div>
                   <div><p className="label-mono mb-0.5">평가손익</p><p className={`num font-medium ${pnlClass(unrealized)}`}>{stats.qty > 0 && hasPrice ? signed(unrealized, cur) : '—'}</p></div>
                   <div><p className="label-mono mb-0.5">실현손익</p><p className={`num font-medium ${pnlClass(stats.realized)}`}>{stats.realized !== 0 ? signed(stats.realized, cur) : '—'}</p></div>
                   <div><p className="label-mono mb-0.5">배당(세후)</p><p className="num font-medium text-mint-400">{stats.dividend !== 0 ? signed(stats.dividend, cur) : '—'}</p></div>
@@ -259,11 +255,11 @@ export default function AssetDetailView({ assetId, ticker, name, accountId, acco
                       </linearGradient>
                     </defs>
                     <XAxis dataKey="label" tick={{ fontSize: 10, fill: tc.axis }} minTickGap={30} axisLine={{ stroke: tc.grid }} tickLine={false} />
-                    <YAxis tick={{ fontSize: 10, fill: tc.axis }} domain={['auto', 'auto']} width={60} axisLine={false} tickLine={false} tickFormatter={yAxisFmt} />
+                    <YAxis tick={{ fontSize: 10, fill: tc.axis }} domain={['auto', 'auto']} width={60} axisLine={false} tickLine={false} tickFormatter={axisFmt(trendCcy)} />
                     <Tooltip
                       contentStyle={tc.tooltip.contentStyle}
                       labelStyle={tc.tooltip.labelStyle} itemStyle={tc.tooltip.itemStyle}
-                      formatter={(v: number) => [formatMoney(v, cur), '평가금']}
+                      formatter={(v: number) => [fmtCcy(v, trendCcy), '평가금']}
                     />
                     <Area type="monotone" dataKey="value" stroke={tc.accent} strokeWidth={2} fill="url(#trendFill)" />
                   </AreaChart>
@@ -291,7 +287,7 @@ export default function AssetDetailView({ assetId, ticker, name, accountId, acco
                         {!accountId && <span className="text-zinc-500 text-xs truncate">· {accountDisplayName(tx.account, `#${tx.account_id}`)}</span>}
                       </div>
                       <div className="num text-right whitespace-nowrap text-zinc-300 text-xs">
-                        {formatMoney(tx.price, cur)} × {formatNumber(tx.quantity, 4)}주
+                        {fmtCcy(tx.price, cur)} × {formatNumber(tx.quantity, 4)}주
                       </div>
                     </div>
                   );

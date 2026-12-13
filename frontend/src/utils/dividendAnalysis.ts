@@ -1,6 +1,7 @@
 import type { Account, Asset, Dividend, Holding } from '../types/models';
 import { isKRTicker } from './assetLabel';
 import { ymd } from './date';
+import { ccyOfTicker, dividendCcyOfTicker, normCcy, toKRW as fxToKRW, type FxRates } from './fx';
 
 /**
  * 배당 분석 계산 (화면과 분리한 순수 함수).
@@ -16,7 +17,8 @@ export interface AnalysisInput {
   includeAccount: (a: Account) => boolean;
   /** YYYY-MM 의 USD→KRW (없으면 현재 환율) */
   rateFor: (monthKey: string) => number;
-  currentRate: number;
+  /** 지금 환율 (통화별, 달러 포함) — 투자금·앞으로의 예상, 엔화 등 달러가 아닌 외화 */
+  rates: FxRates;
   /** 종목 표·계좌별·국내/해외 합계의 기간 (개월) */
   periodMonths: number;
   now?: Date;
@@ -80,7 +82,7 @@ export function dividendMonths(year: number, dates: string[], now = new Date()):
   return { first, months: Math.max(1, last - first + 1) };
 }
 const addMonths = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth() + n, Math.min(d.getDate(), 28));
-const currencyOf = (d: Dividend) => (d.currency || (isKRTicker(d.asset?.ticker) ? 'KRW' : 'USD')).toUpperCase();
+const currencyOf = (d: Dividend) => normCcy(d.currency) || dividendCcyOfTicker(d.asset?.ticker);
 
 const CYCLE_MONTHS: Record<Cycle, number> = { 월: 1, 격월: 2, 분기: 3, 반기: 6, 연: 12, 불규칙: 0 };
 function cycleOf(months: number): Cycle | null {
@@ -101,8 +103,8 @@ export function analyzeDividends(input: AnalysisInput): Analysis {
     const a = accById.get(accountId);
     return !!a && input.includeAccount(a);
   };
-  const toKRW = (v: number, ccy: string, monthKey: string) => (ccy === 'KRW' ? v : v * (input.rateFor(monthKey) || input.currentRate));
-  const nowToKRW = (v: number, ccy: string) => (ccy === 'KRW' ? v : v * input.currentRate);
+  const toKRW = (v: number, ccy: string, monthKey: string) => (ccy === 'USD' ? v * (input.rateFor(monthKey) || input.rates.USD || 0) : fxToKRW(v, ccy, input.rates));
+  const nowToKRW = (v: number, ccy: string) => fxToKRW(v, ccy, input.rates);
 
   const t12From = ymd(addMonths(now, -12));
   const periodFrom = ymd(addMonths(now, -input.periodMonths));
@@ -118,8 +120,7 @@ export function analyzeDividends(input: AnalysisInput): Analysis {
   for (const h of input.holdings) {
     if (!included(h.account_id) || !(h.quantity > 0)) continue;
     heldQty.set(`${h.account_id}:${h.asset_id}`, (heldQty.get(`${h.account_id}:${h.asset_id}`) ?? 0) + h.quantity);
-    const ccy = isKRTicker(h.asset?.ticker) ? 'KRW' : 'USD';
-    costByAsset.set(h.asset_id, (costByAsset.get(h.asset_id) ?? 0) + nowToKRW(h.quantity * h.average_price, ccy));
+    costByAsset.set(h.asset_id, (costByAsset.get(h.asset_id) ?? 0) + nowToKRW(h.quantity * h.average_price, ccyOfTicker(h.asset?.ticker)));
   }
 
   let t12KRW = 0;

@@ -6,6 +6,7 @@ import { useThemeColors } from '../../appearance/AppearanceContext';
 import { LiquidityFilter, matchesLiquidity } from '../../utils/accountType';
 import { analyzeDividends, monthKeyOf } from '../../utils/dividendAnalysis';
 import { assetPrimary, assetSecondary, tickerFirst } from '../../utils/assetLabel';
+import { ccyOfTicker, loadFxRates, type FxRates } from '../../utils/fx';
 import CardIcon from '../ui/CardIcon';
 import BrokerLogo from '../ui/BrokerLogo';
 import { IconBars, IconCalendar, IconChart, IconCoin, IconLayers, IconPercent, IconPie, IconReceipt, IconTrend } from '../ui/appIcons';
@@ -71,7 +72,7 @@ function ShareBar({ label, value, total, color, extra }: { label: ReactNode; val
 
 export default function DividendAnalysis({ accountId = 0, marketType = 'all', liquidity = 'all', months }: Props) {
   const tc = useThemeColors();
-  const [data, setData] = useState<{ dividends: Dividend[]; holdings: Holding[]; accounts: Account[]; rate: number; fx: Map<string, number> | null } | null>(null);
+  const [data, setData] = useState<{ dividends: Dividend[]; holdings: Holding[]; accounts: Account[]; rate: number; rates: FxRates; fx: Map<string, number> | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [limit, setLimit] = useState(SHOW);
 
@@ -98,7 +99,11 @@ export default function DividendAnalysis({ accountId = 0, marketType = 'all', li
             fx.set(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`, p.close);
           }
         }
-        if (!cancelled) setData({ dividends: (dividends as Dividend[]) ?? [], holdings: (holdings as Holding[]) ?? [], accounts: (accounts as Account[]) ?? [], rate: (rate as number) || 0, fx });
+        const divs = (dividends as Dividend[]) ?? [];
+        const held = (holdings as Holding[]) ?? [];
+        // 투자금은 종목 통화(엔화 등)의 지금 환율로
+        const rates = await loadFxRates([...held.map((x) => ccyOfTicker(x.asset?.ticker)), ...divs.map((d) => d.currency)], (rate as number) || 0);
+        if (!cancelled) setData({ dividends: divs, holdings: held, accounts: (accounts as Account[]) ?? [], rate: (rate as number) || 0, rates, fx });
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : String(e));
       }
@@ -131,7 +136,7 @@ export default function DividendAnalysis({ accountId = 0, marketType = 'all', li
         (marketType === 'all' || (marketType === 'domestic' ? acc.market_type === 'Domestic' : acc.market_type === 'International')) &&
         matchesLiquidity(acc, liquidity),
       rateFor,
-      currentRate: data.rate,
+      rates: data.rates,
       periodMonths: months,
     });
   }, [data, accountId, marketType, liquidity, months]);
