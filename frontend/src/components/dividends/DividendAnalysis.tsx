@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { apiClient } from '../../api/client';
-import type { Account, Dividend, Holding, PriceHistory } from '../../types/models';
+import type { Account, Dividend, Holding } from '../../types/models';
 import { useThemeColors } from '../../appearance/AppearanceContext';
 import { LiquidityFilter, matchesLiquidity } from '../../utils/accountType';
 import { analyzeDividends, monthKeyOf } from '../../utils/dividendAnalysis';
 import { assetPrimary, assetSecondary, tickerFirst } from '../../utils/assetLabel';
-import { ccyOfTicker, loadFxRates, type FxRates } from '../../utils/fx';
+import { ccyOfTicker, loadFxRates, loadMonthlyUsdKrw, monthUsdKrw, type FxRates } from '../../utils/fx';
 import CardIcon from '../ui/CardIcon';
 import DividendChart from '../DividendChart';
 import BrokerLogo from '../ui/BrokerLogo';
@@ -81,25 +81,13 @@ export default function DividendAnalysis({ accountId = 0, marketType = 'all', li
     let cancelled = false;
     (async () => {
       try {
-        const [dividends, holdings, accounts, rate, hist] = await Promise.all([
+        const [dividends, holdings, accounts, rate, fx] = await Promise.all([
           apiClient.GetAllDividends(),
           apiClient.GetAllHoldings(),
           apiClient.GetAllAccounts(),
           apiClient.GetUSDToKRW(),
-          apiClient.GetPriceHistory('KRW=X', '5y', '1mo').catch(() => null),
+          loadMonthlyUsdKrw(),
         ]);
-        // 달별 환율 (거래소 UTC 오프셋 기준 달)
-        let fx: Map<string, number> | null = null;
-        const h = hist as PriceHistory | null;
-        if (h?.points?.length) {
-          fx = new Map();
-          const offset = typeof h.gmtoffset === 'number' ? h.gmtoffset : 2 * 3600;
-          for (const p of h.points) {
-            if (!p.close || p.close <= 0) continue;
-            const d = new Date((p.time + offset) * 1000);
-            fx.set(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`, p.close);
-          }
-        }
         const divs = (dividends as Dividend[]) ?? [];
         const held = (holdings as Holding[]) ?? [];
         // 투자금은 종목 통화(엔화 등)의 지금 환율로
@@ -116,18 +104,8 @@ export default function DividendAnalysis({ accountId = 0, marketType = 'all', li
 
   const a = useMemo(() => {
     if (!data) return null;
-    const keys = data.fx ? [...data.fx.keys()].sort() : [];
-    const rateFor = (key: string) => {
-      if (!data.fx) return data.rate;
-      const exact = data.fx.get(key);
-      if (exact) return exact;
-      let found: number | undefined;
-      for (const k of keys) {
-        if (k <= key) found = data.fx.get(k);
-        else break;
-      }
-      return found ?? data.rate;
-    };
+    // 배당은 그 달 중에 받으니 그 달 환율
+    const rateFor = (key: string) => monthUsdKrw(data.fx, key, data.rate, 'during');
     return analyzeDividends({
       dividends: data.dividends,
       holdings: data.holdings,

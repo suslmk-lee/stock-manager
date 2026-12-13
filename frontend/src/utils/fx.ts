@@ -1,4 +1,5 @@
 import { apiClient } from '../api/client';
+import type { PriceHistory } from '../types/models';
 
 /**
  * 여러 통화 → 원화. 달러는 앱 환율(GetUSDToKRW)을 그대로 쓰고, 엔화 등 그 밖의 통화는 {통화}KRW=X 시세로 바꾼다.
@@ -112,6 +113,43 @@ export function convertCcy(v: number, from: string | null | undefined, to: strin
   if (t === 'KRW') return krw;
   const r = rates[t];
   return r > 0 ? krw / r : 0;
+}
+
+/** 달별 원/달러 (KRW=X 월봉 종가, 'YYYY-MM' → 환율, 오래된 달부터). 못 받으면 null */
+export async function loadMonthlyUsdKrw(): Promise<Map<string, number> | null> {
+  try {
+    const h = (await apiClient.GetPriceHistory('KRW=X', '5y', '1mo')) as PriceHistory | null;
+    // 거래소 UTC 오프셋(gmtoffset)이 있으면 그것으로, 없으면 런던 BST 기준 2시간 보정
+    const offset = typeof h?.gmtoffset === 'number' ? h.gmtoffset : 2 * 3600;
+    const rows: [string, number][] = [];
+    for (const p of h?.points ?? []) {
+      if (!p.close || p.close <= 0) continue;
+      const d = new Date((p.time + offset) * 1000);
+      rows.push([`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`, p.close]);
+    }
+    rows.sort((a, b) => a[0].localeCompare(b[0]));
+    return rows.length > 0 ? new Map(rows) : null;
+  } catch (e) {
+    console.error('Failed to load USD/KRW history:', e);
+    return null;
+  }
+}
+
+/**
+ * 그 달(YYYY-MM)의 원/달러 — 같은 달은 어느 화면에서나 같은 값.
+ * 'start': 월초에 남긴 값(스냅샷)이라 전월 종가(= 그 달 월초 환율)부터, 'during': 그 달 중의 값(배당)이라 그 달 종가부터.
+ * 없으면 가까운 앞 달, 그래도 없으면 지금 환율.
+ */
+export function monthUsdKrw(fx: Map<string, number> | null, key: string, current: number, at: 'start' | 'during'): number {
+  if (!fx) return current;
+  const exact = fx.get(key);
+  if (at === 'during' && exact) return exact;
+  let before: number | undefined;
+  for (const [k, v] of fx) {
+    if (k >= key) break;
+    before = v;
+  }
+  return before ?? exact ?? current;
 }
 
 const FLAG: Record<string, string> = { KRW: '🇰🇷', USD: '🇺🇸', JPY: '🇯🇵', CNY: '🇨🇳', HKD: '🇭🇰', TWD: '🇹🇼', EUR: '🇪🇺', GBP: '🇬🇧', GBp: '🇬🇧', CAD: '🇨🇦', AUD: '🇦🇺', SGD: '🇸🇬' };

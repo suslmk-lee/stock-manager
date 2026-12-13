@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { apiClient } from '../api/client';
-import { Account, MonthlySnapshotSummary, PriceHistory } from '../types/models';
+import { Account, MonthlySnapshotSummary } from '../types/models';
+import { loadMonthlyUsdKrw, monthUsdKrw } from '../utils/fx';
 import { LiquidityFilter, matchesLiquidity, isRestrictedAccount } from '../utils/accountType';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend, ReferenceArea } from 'recharts';
@@ -89,30 +90,13 @@ export default function MonthlyAssetTrend({
     (async () => {
       setLoading(true);
       try {
-        const [summaryData, accountsData, rate, hist] = await Promise.all([
+        const [summaryData, accountsData, rate, map] = await Promise.all([
           apiClient.GetMonthlySnapshotSummary(36),
           apiClient.GetAllAccounts(),
           apiClient.GetUSDToKRW(),
-          apiClient.GetPriceHistory('KRW=X', '5y', '1mo').catch((err: unknown) => {
-            console.error('Failed to load USD/KRW history:', err);
-            return null;
-          }),
+          loadMonthlyUsdKrw(),
         ]);
         if (cancelled) return;
-        let map: Map<string, number> | null = null;
-        const points = (hist as PriceHistory | null)?.points;
-        const gmtoffset = (hist as PriceHistory | null)?.gmtoffset;
-        if (points && points.length > 0) {
-          map = new Map();
-          points.forEach((p) => {
-            if (!p.close || p.close <= 0) return;
-            // 거래소 UTC 오프셋(gmtoffset)이 있으면 그것으로, 없으면 런던 BST 기준 2시간 보정
-            const offset = typeof gmtoffset === 'number' ? gmtoffset : 2 * 3600;
-            const d = new Date((p.time + offset) * 1000);
-            map!.set(monthKey(d.getUTCFullYear(), d.getUTCMonth() + 1), p.close);
-          });
-          if (map.size === 0) map = null;
-        }
         setSummary(((summaryData as MonthlySnapshotSummary[]) || []).filter(Boolean));
         setAccounts((accountsData as Account[]) || []);
         setCurrentRate((rate as number) || 1);
@@ -132,17 +116,6 @@ export default function MonthlyAssetTrend({
   const series = useMemo<MonthPoint[]>(() => {
     const accMap = new Map(accounts.map((a) => [a.id, a]));
     const noFilter = !accountId && marketType === 'all' && liquidity === 'all';
-    const fxKeys = fxMap ? Array.from(fxMap.keys()).sort() : [];
-    const rateFor = (key: string) => {
-      if (!fxMap) return currentRate;
-      // 스냅샷은 월초에 기록되므로 전월 종가(= 해당 월 월초 환율)를 우선 사용
-      let found: number | undefined;
-      for (const k of fxKeys) {
-        if (k < key) found = fxMap.get(k);
-        else break;
-      }
-      return found ?? fxMap.get(key) ?? currentRate;
-    };
 
     const agg = new Map<string, MonthPoint>();
     for (const row of summary) {
@@ -156,7 +129,8 @@ export default function MonthlyAssetTrend({
         continue;
       }
       const key = monthKey(row.year, row.month);
-      const value = row.currency === 'USD' ? (row.total_value || 0) * rateFor(key) : row.total_value || 0;
+      // 스냅샷은 월초에 기록된다 — 그 달 월초 환율
+      const value = row.currency === 'USD' ? (row.total_value || 0) * monthUsdKrw(fxMap, key, currentRate, 'start') : row.total_value || 0;
       let p = agg.get(key);
       if (!p) {
         p = { key, label: key.slice(2).replace('-', '.'), liquid: 0, restricted: 0, total: 0, cash: 0, estimated: !!row.estimated };

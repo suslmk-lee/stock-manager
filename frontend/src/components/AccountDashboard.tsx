@@ -2,6 +2,7 @@ import { useState, useEffect, type ReactNode } from 'react';
 import { apiClient } from '../api/client';
 import { Account } from '../types/models';
 import { getAccountTypeMeta } from '../utils/accountType';
+import { loadMonthlyUsdKrw, monthUsdKrw } from '../utils/fx';
 import { Lock } from 'lucide-react';
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
 import TotalReturnByAsset from './TotalReturnByAsset';
@@ -36,16 +37,18 @@ export default function AccountDashboard({ account, actions }: AccountDashboardP
     (async () => {
       setTrendLoading(true);
       try {
-        const [snapData, rate] = await Promise.all([
+        const [snapData, rate, fx] = await Promise.all([
           apiClient.GetSnapshotsByAccount(account.id),
           apiClient.GetUSDToKRW(),
+          loadMonthlyUsdKrw(),
         ]);
         if (cancelled) return;
         const exchangeRate = rate as number;
         const map = new Map<string, number>();
         ((snapData as any[]) || []).forEach((s) => {
           const key = `${s.year}-${String(s.month).padStart(2, '0')}`;
-          const valKRW = s.currency === 'USD' ? (s.market_value || 0) * exchangeRate : (s.market_value || 0);
+          // 그 달 환율로 (지금 환율이면 지난달 달러 계좌 값이 오늘 환율 따라 바뀐다)
+          const valKRW = s.currency === 'USD' ? (s.market_value || 0) * monthUsdKrw(fx, key, exchangeRate, 'start') : (s.market_value || 0);
           map.set(key, (map.get(key) || 0) + valKRW);
         });
         setTrend(
