@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { PageActions } from './shell/PageSlots';
 import SplitView from './shell/SplitView';
 import { apiClient } from '../api/client';
-import { ccyOfTicker } from '../utils/fx';
+import { dividendCcyOfTicker } from '../utils/fx';
 import { kstDate } from '../utils/date';
 import { Account, Asset, Dividend, HoldingCheck, Transaction } from '../types/models';
 import HoldingFixModal from './holding/HoldingFixModal';
@@ -133,6 +133,16 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
     !!asset.holdings?.some((h) => h.account_id === formData.accountId) ||
     accountTxAssetIds.has(asset.id) ||
     dividends.some((d) => d.account_id === formData.accountId && d.asset_id === asset.id);
+  // 검색어에 맞는 고를 수 있는 종목 (Enter · 목록 · '검색 결과가 없습니다'가 같은 목록을 본다)
+  const assetQuery = assetSearchQuery.toLowerCase();
+  const assetOptions = showForm
+    ? assets.filter((asset) => isAssetSelectableForDividend(asset) && (asset.ticker.toLowerCase().includes(assetQuery) || asset.name.toLowerCase().includes(assetQuery)))
+    : [];
+  const pickAsset = (asset: Asset) => {
+    setFormData({ ...formData, assetId: asset.id, currency: dividendCcyOfTicker(asset.ticker) });
+    setAssetSearchQuery(`${asset.ticker} - ${asset.name}`);
+    setShowAssetDropdown(false);
+  };
 
   const loadData = async () => {
     try {
@@ -301,7 +311,7 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
           amount,
           tax,
           formData.currency,
-          true,
+          formData.isReceived,
           formData.notes
         );
       } else {
@@ -312,7 +322,7 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
           amount,
           tax,
           formData.currency,
-          true,
+          formData.isReceived,
           formData.notes
         );
       }
@@ -1145,31 +1155,8 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
                         if (e.key === 'Enter') {
                           e.preventDefault();
                           e.stopPropagation();
-                          console.log('Enter key pressed in asset search');
-                          // 검색 결과 중 첫 번째 자산 자동 선택 (선택된 계좌에 속한 자산만)
-                          const filteredAssets = assets.filter(asset => {
-                            // 보유/거래/배당 이력이 있는 자산만 (전량 매도된 종목 포함)
-                            if (!isAssetSelectableForDividend(asset)) return false;
-
-                            const query = assetSearchQuery.toLowerCase();
-                            return (
-                              asset.ticker.toLowerCase().includes(query) ||
-                              asset.name.toLowerCase().includes(query)
-                            );
-                          });
-                          console.log('Filtered assets:', filteredAssets);
-                          if (filteredAssets.length > 0) {
-                            const selectedAsset = filteredAssets[0];
-                            const isKoreanAsset = selectedAsset.ticker.includes('.KS') || selectedAsset.ticker.includes('.KQ');
-                            console.log('Selecting asset:', selectedAsset.ticker, 'Currency:', isKoreanAsset ? 'KRW' : 'USD');
-                            setFormData({ 
-                              ...formData, 
-                              assetId: selectedAsset.id,
-                              currency: isKoreanAsset ? 'KRW' : 'USD'
-                            });
-                            setAssetSearchQuery(`${selectedAsset.ticker} - ${selectedAsset.name}`);
-                            setShowAssetDropdown(false);
-                          }
+                          // 검색 결과 중 첫 번째 자산 자동 선택
+                          if (assetOptions.length > 0) pickAsset(assetOptions[0]);
                         }
                       }}
                       placeholder="티커 또는 자산명 검색..."
@@ -1178,49 +1165,18 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
                     />
                     {showAssetDropdown && (
                       <div className="absolute z-10 w-full mt-1 bg-ink-900 border border-white/[0.12] rounded-xl max-h-60 overflow-y-auto shadow-2xl shadow-black/50">
-                        {assets
-                          .filter(asset => {
-                            // 보유/거래/배당 이력이 있는 자산만 (전량 매도된 종목 포함)
-                            if (!isAssetSelectableForDividend(asset)) return false;
-
-                            const query = assetSearchQuery.toLowerCase();
-                            return (
-                              asset.ticker.toLowerCase().includes(query) ||
-                              asset.name.toLowerCase().includes(query)
-                            );
-                          })
-                          .map((asset) => (
+                        {assetOptions.map((asset) => (
                             <button
                               key={asset.id}
                               type="button"
-                              onClick={() => {
-                                // 한국 ETF 판별 (티커에 .KS 또는 .KQ 포함)
-                                // 배당 통화: 달러 종목만 달러, 나머지(한국·엔화 등)는 원화 — 엔화 배당은 원화로 바꿔 기록한다
-                                setFormData({
-                                  ...formData,
-                                  assetId: asset.id,
-                                  currency: ccyOfTicker(asset.ticker) === 'USD' ? 'USD' : 'KRW'
-                                });
-                                setAssetSearchQuery(`${asset.ticker} - ${asset.name}`);
-                                setShowAssetDropdown(false);
-                              }}
+                              onClick={() => pickAsset(asset)}
                               className="w-full text-left px-4 py-2 hover:bg-white/[0.08] transition-colors text-sm"
                             >
                               <span className="font-medium text-mint-300">{asset.ticker}</span>
                               <span className="text-zinc-300"> - {asset.name}</span>
                             </button>
                           ))}
-                        {assets.filter(asset => {
-                          // 선택된 계좌에 속한 자산만 필터링
-                          const belongsToAccount = asset.holdings?.some(h => h.account_id === formData.accountId);
-                          if (!belongsToAccount) return false;
-                          
-                          const query = assetSearchQuery.toLowerCase();
-                          return (
-                            asset.ticker.toLowerCase().includes(query) ||
-                            asset.name.toLowerCase().includes(query)
-                          );
-                        }).length === 0 && (
+                        {assetOptions.length === 0 && (
                           <div className="px-4 py-3 text-sm text-zinc-400 text-center">
                             검색 결과가 없습니다.
                           </div>
