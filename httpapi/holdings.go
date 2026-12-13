@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"net/http"
-	"strconv"
 
 	"github.com/gin-gonic/gin"
 )
@@ -49,16 +48,19 @@ func registerHoldingRoutes(api *gin.RouterGroup, s *Services) {
 		})
 
 		holdings.PUT("/:id", func(c *gin.Context) {
-			id, _ := strconv.ParseUint(c.Param("id"), 10, 32)
-			var req struct {
-				Quantity     float64 `json:"quantity"`
-				AveragePrice float64 `json:"average_price"`
+			id, ok := parseProfileID(c, "id")
+			if !ok {
+				return
+			}
+			var req struct { // 보내지 않은 값은 그대로 둔다
+				Quantity     *float64 `json:"quantity"`
+				AveragePrice *float64 `json:"average_price"`
 			}
 			if err := c.ShouldBindJSON(&req); err != nil {
 				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 				return
 			}
-			res, err := s.Holding.UpdateHolding(uint(id), req.Quantity, req.AveragePrice)
+			res, err := s.Holding.PatchHolding(id, req.Quantity, req.AveragePrice)
 			if err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 				return
@@ -67,8 +69,11 @@ func registerHoldingRoutes(api *gin.RouterGroup, s *Services) {
 		})
 
 		holdings.DELETE("/:id", func(c *gin.Context) {
-			id, _ := strconv.ParseUint(c.Param("id"), 10, 32)
-			if err := s.Holding.DeleteHolding(uint(id)); err != nil {
+			id, ok := parseProfileID(c, "id")
+			if !ok {
+				return
+			}
+			if err := s.Holding.DeleteHolding(id); err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 				return
 			}
