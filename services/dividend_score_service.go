@@ -381,6 +381,10 @@ func (s *DividendScoreService) ensureMonths(window []string) error {
 			if !held {
 				continue
 			}
+			// 종가나 시장 배당 이력을 이번에 못 받았으면 저장하지 않는다 — 한 번 저장한 달은 다시 계산하지 않아 실패가 한 달 내내 남는다
+			if tk := strings.ToUpper(strings.TrimSpace(a.asset.Ticker)); !IsFundTicker(tk) && (len(a.closes) == 0 || (len(a.market) == 0 && !s.eventsKnown(tk))) {
+				continue
+			}
 			m, p, ok := computeDivScore(a.events, a.closes, asOf, a.source)
 			if !ok {
 				if month == current {
