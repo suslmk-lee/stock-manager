@@ -494,3 +494,22 @@ func TestCashKRWSettleYenTrade(t *testing.T) {
 		t.Fatalf("KRW = %v, want %v", krw, 5000000-300000*9.5)
 	}
 }
+
+// 계좌 평가금: 엔화 종목은 엔화 환율로 원화로 바꾼다
+func TestCashSummaryYenHoldingValue(t *testing.T) {
+	f := newCashFixture(t)
+	f.svc.fxFor = func(ccy string) func(time.Time) float64 {
+		return func(time.Time) float64 { return map[string]float64{"JPY": 9.5}[ccy] }
+	}
+	f.svc.prices = func([]string) map[string]float64 { return map[string]float64{"7203.T": 3000} }
+	acc := f.account(t, "원화", models.SettleKRW)
+	toyota := f.asset(t, "7203.T")
+	f.db.Create(&models.Holding{AccountID: acc.ID, AssetID: toyota.ID, Quantity: 100, AveragePrice: 2800})
+	sum, err := f.svc.GetSummary(acc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.StockValueKRW == nil || *sum.StockValueKRW != 100*3000*9.5 {
+		t.Fatalf("stock value = %v, want %v", sum.StockValueKRW, 100*3000*9.5)
+	}
+}

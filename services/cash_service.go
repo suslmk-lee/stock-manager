@@ -533,15 +533,22 @@ func (s *CashService) GetSummary(accountID uint) (*CashSummary, error) {
 				ok = false
 				break
 			}
-			v := p * h.Quantity
-			if tickerCurrency(h.Asset.Ticker) == "USD" {
-				if fx <= 0 {
-					ok = false
-					break
+			rate := 1.0
+			switch ccy := tickerCurrency(h.Asset.Ticker); ccy {
+			case "KRW":
+			case "USD":
+				rate = fx
+			default: // 엔화 등은 그 통화의 원화 환율로
+				rate = 0
+				if look := s.fxLookupFor(ccy); look != nil {
+					rate = look(s.clock())
 				}
-				v *= fx
 			}
-			val += v
+			if !(rate > 0) {
+				ok = false
+				break
+			}
+			val += p * h.Quantity * rate
 		}
 		if ok {
 			sum.StockValueKRW = ptr(math.Round(val))
