@@ -239,7 +239,7 @@ func (a *App) GetHoldingsBySector(sector string) (interface{}, error) {
 }
 
 func (a *App) CreateTransaction(accountID, assetID uint, txType, date string, price, quantity, fee float64, notes string) (interface{}, error) {
-	parsedDate, err := parseDate(date)
+	parsedDate, err := httpapi.ParseDate(date)
 	if err != nil {
 		return nil, err
 	}
@@ -257,7 +257,7 @@ func (a *App) CreateTransaction(accountID, assetID uint, txType, date string, pr
 }
 
 func (a *App) UpdateTransaction(id uint, txType, date string, price, quantity, fee float64, notes string) (interface{}, error) {
-	parsedDate, err := parseDate(date)
+	parsedDate, err := httpapi.ParseDate(date)
 	if err != nil {
 		return nil, err
 	}
@@ -285,7 +285,7 @@ func (a *App) GetTransactionsByAsset(assetID uint) (interface{}, error) {
 }
 
 func (a *App) CreateDividend(accountID, assetID uint, date string, amount, tax float64, currency string, isReceived bool, notes string) (interface{}, error) {
-	parsedDate, err := parseDate(date)
+	parsedDate, err := httpapi.ParseDate(date)
 	if err != nil {
 		return nil, err
 	}
@@ -326,11 +326,11 @@ func (a *App) GetAllDividends() (interface{}, error) {
 }
 
 func (a *App) GetMonthlyDividends(startDate, endDate string) (interface{}, error) {
-	start, err := parseDate(startDate)
+	start, err := httpapi.ParseDate(startDate)
 	if err != nil {
 		return nil, err
 	}
-	end, err := parseDate(endDate)
+	end, err := httpapi.ParseDate(endDate)
 	if err != nil {
 		return nil, err
 	}
@@ -339,11 +339,11 @@ func (a *App) GetMonthlyDividends(startDate, endDate string) (interface{}, error
 }
 
 func (a *App) GetMonthlyDividendsByAccount(accountID uint, startDate, endDate string) (interface{}, error) {
-	start, err := parseDate(startDate)
+	start, err := httpapi.ParseDate(startDate)
 	if err != nil {
 		return nil, err
 	}
-	end, err := parseDate(endDate)
+	end, err := httpapi.ParseDate(endDate)
 	if err != nil {
 		return nil, err
 	}
@@ -356,9 +356,9 @@ func (a *App) GetDividendStats() (interface{}, error) {
 }
 
 func (a *App) UpdateDividend(id uint, accountID uint, assetID uint, date string, amount float64, tax float64, currency string, isReceived bool, notes string) (interface{}, error) {
-	parsedDate, err := time.Parse("2006-01-02", date)
+	parsedDate, err := httpapi.ParseDate(date)
 	if err != nil {
-		return nil, fmt.Errorf("invalid date format: %w", err)
+		return nil, err
 	}
 
 	req := services.CreateDividendRequest{

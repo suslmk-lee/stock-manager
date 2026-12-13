@@ -27,7 +27,7 @@ func registerDividendRoutes(api *gin.RouterGroup, s *Services) {
 				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 				return
 			}
-			parsedDate, err := parseDate(req.Date)
+			parsedDate, err := ParseDate(req.Date)
 			if err != nil {
 				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid date format"})
 				return
@@ -70,7 +70,7 @@ func registerDividendRoutes(api *gin.RouterGroup, s *Services) {
 				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 				return
 			}
-			parsedDate, err := parseDate(req.Date)
+			parsedDate, err := ParseDate(req.Date)
 			if err != nil {
 				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid date format"})
 				return
@@ -109,12 +109,12 @@ func registerDividendRoutes(api *gin.RouterGroup, s *Services) {
 		dividends.GET("/monthly", func(c *gin.Context) {
 			startDate := c.Query("startDate")
 			endDate := c.Query("endDate")
-			start, err := parseDate(startDate)
+			start, err := ParseDate(startDate)
 			if err != nil {
 				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid startDate"})
 				return
 			}
-			end, err := parseDate(endDate)
+			end, err := ParseDate(endDate)
 			if err != nil {
 				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid endDate"})
 				return
@@ -131,12 +131,12 @@ func registerDividendRoutes(api *gin.RouterGroup, s *Services) {
 			accountId, _ := strconv.ParseUint(c.Param("accountId"), 10, 32)
 			startDate := c.Query("startDate")
 			endDate := c.Query("endDate")
-			start, err := parseDate(startDate)
+			start, err := ParseDate(startDate)
 			if err != nil {
 				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid startDate"})
 				return
 			}
-			end, err := parseDate(endDate)
+			end, err := ParseDate(endDate)
 			if err != nil {
 				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid endDate"})
 				return
