@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { PageActions } from '../components/shell/PageSlots';
 import DividendAnalysis from '../components/dividends/DividendAnalysis';
-import DividendChart from '../components/DividendChart';
 import DividendYearlyOverview from '../components/DividendYearlyOverview';
 import { currentHashId } from '../navigation';
 import { SubTabs, useAnalysisFilters } from './analysis/useAnalysisFilters';
@@ -19,9 +18,6 @@ function Stats() {
       <PageActions>{f.controls}</PageActions>
       {f.panel}
       <DividendAnalysis accountId={f.account} marketType={f.market} liquidity={f.liquidity} months={f.period} />
-      <div className="mt-6">
-        <DividendChart accountId={f.account || undefined} months={f.period} />
-      </div>
     </>
   );
 }

@@ -2,6 +2,7 @@ import { useState, useEffect, type ReactNode } from 'react';
 import { apiClient } from '../api/client';
 import { Account } from '../types/models';
 import { getAccountTypeMeta } from '../utils/accountType';
+import { fmtCcy, fmtKRWShort, loadMonthlyUsdKrw, monthUsdKrw } from '../utils/fx';
 import { Lock } from 'lucide-react';
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
 import TotalReturnByAsset from './TotalReturnByAsset';
@@ -17,12 +18,6 @@ interface AccountDashboardProps {
   actions?: ReactNode;
 }
 
-const formatKRW = (v: number) => `₩${Math.round(v).toLocaleString('ko-KR')}`;
-const compactKRW = (v: number) => {
-  if (v >= 100000000) return `${(v / 100000000).toFixed(1)}억`;
-  if (v >= 10000) return `${Math.round(v / 10000).toLocaleString()}만`;
-  return `₩${Math.round(v).toLocaleString('ko-KR')}`;
-};
 
 // 계좌 상세 (계좌 관리의 오른쪽 패널): 평가금 추세 + 종목별 실질 손익
 export default function AccountDashboard({ account, actions }: AccountDashboardProps) {
@@ -36,16 +31,18 @@ export default function AccountDashboard({ account, actions }: AccountDashboardP
     (async () => {
       setTrendLoading(true);
       try {
-        const [snapData, rate] = await Promise.all([
+        const [snapData, rate, fx] = await Promise.all([
           apiClient.GetSnapshotsByAccount(account.id),
           apiClient.GetUSDToKRW(),
+          loadMonthlyUsdKrw(),
         ]);
         if (cancelled) return;
         const exchangeRate = rate as number;
         const map = new Map<string, number>();
         ((snapData as any[]) || []).forEach((s) => {
           const key = `${s.year}-${String(s.month).padStart(2, '0')}`;
-          const valKRW = s.currency === 'USD' ? (s.market_value || 0) * exchangeRate : (s.market_value || 0);
+          // 그 달 환율로 (지금 환율이면 지난달 달러 계좌 값이 오늘 환율 따라 바뀐다)
+          const valKRW = s.currency === 'USD' ? (s.market_value || 0) * monthUsdKrw(fx, key, exchangeRate, 'start') : (s.market_value || 0);
           map.set(key, (map.get(key) || 0) + valKRW);
         });
         setTrend(
@@ -114,11 +111,11 @@ export default function AccountDashboard({ account, actions }: AccountDashboardP
                   </linearGradient>
                 </defs>
                 <XAxis dataKey="label" tick={{ fontSize: 10, fill: tc.axis }} minTickGap={30} axisLine={{ stroke: tc.grid }} tickLine={false} />
-                <YAxis tick={{ fontSize: 10, fill: tc.axis }} domain={['auto', 'auto']} width={55} axisLine={false} tickLine={false} tickFormatter={compactKRW} />
+                <YAxis tick={{ fontSize: 10, fill: tc.axis }} domain={['auto', 'auto']} width={55} axisLine={false} tickLine={false} tickFormatter={fmtKRWShort} />
                 <Tooltip
                   contentStyle={tc.tooltip.contentStyle}
                   labelStyle={tc.tooltip.labelStyle} itemStyle={tc.tooltip.itemStyle}
-                  formatter={(v: number) => [formatKRW(v), '평가금(KRW)']}
+                  formatter={(v: number) => [fmtCcy(v, 'KRW'), '평가금(KRW)']}
                 />
                 <Area type="monotone" dataKey="value" stroke={tc.accent} strokeWidth={2} fill="url(#acctTrendFill)" />
               </AreaChart>

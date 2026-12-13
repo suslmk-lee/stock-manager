@@ -1,10 +1,12 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { PageActions } from './shell/PageSlots';
 import { apiClient } from '../api/client';
 import { Account, Dividend } from '../types/models';
 import { X } from 'lucide-react';
 import Portal from './ui/Portal';
 import { dividendMonths } from '../utils/dividendAnalysis';
+import { fmtCcy, loadFxRates, netDividendKRW, type FxRates } from '../utils/fx';
+import { isKRTicker } from '../utils/assetLabel';
 
 interface MonthlyData {
   [accountId: number]: {
@@ -26,84 +28,60 @@ interface AssetMonthlyData {
 }
 
 export default function DividendYearlyOverview() {
-  const [loading, setLoading] = useState(true);
-  const [monthlyData, setMonthlyData] = useState<MonthlyData>({});
+  const [data, setData] = useState<{ accounts: Account[]; dividends: Dividend[]; rates: FxRates } | null>(null);
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
-  const [accounts, setAccounts] = useState<Account[]>([]);
   const [showAssetModal, setShowAssetModal] = useState(false);
   const [selectedAccount, setSelectedAccount] = useState<Account | null>(null);
-  const [assetMonthlyData, setAssetMonthlyData] = useState<AssetMonthlyData[]>([]);
-  const [modalLoading, setModalLoading] = useState(false);
-  const [avgPeriod, setAvgPeriod] = useState({ first: 0, months: 1 });
 
+  // 모든 계좌의 배당을 한 번에 받아 두고 연도·계좌는 화면에서 고른다 (계좌마다 따로 묻지 않게)
   useEffect(() => {
-    loadData();
-  }, [selectedYear]);
-
-  const loadData = async () => {
-    try {
-      setLoading(true);
-      const [accountsData, rate] = await Promise.all([
-        apiClient.GetAllAccounts(),
-        apiClient.GetUSDToKRW(),
-      ]);
-
-      const accountsList = accountsData as Account[];
-      setAccounts(accountsList);
-      const exchangeRate = rate as number;
-
-      const data: MonthlyData = {};
-      const allDates: string[] = [];
-
-      // 각 계좌별로 배당금 데이터 로드
-      for (const account of accountsList) {
-        const dividendsData = await apiClient.GetDividendsByAccount(account.id);
-        const dividends = dividendsData as Dividend[];
-        dividends.forEach((d) => allDates.push(d.date));
-
-        // 해당 연도의 배당금만 필터링
-        const yearDividends = dividends.filter(div => {
-          const divDate = new Date(div.date);
-          return divDate.getFullYear() === selectedYear;
-        });
-
-        // 월별 집계
-        const months = new Array(12).fill(0);
-        let total = 0;
-
-        yearDividends.forEach(div => {
-          const divDate = new Date(div.date);
-          const month = divDate.getMonth(); // 0-11
-          const amountInKRW = div.currency === 'USD' 
-            ? div.amount * exchangeRate 
-            : div.amount;
-          
-          months[month] += amountInKRW;
-          total += amountInKRW;
-        });
-
-        data[account.id] = {
-          accountName: account.name,
-          broker: account.broker,
-          months,
-          total,
-          count: yearDividends.length,
-        };
+    let cancelled = false;
+    (async () => {
+      try {
+        const [accountsData, dividendsData, rate] = await Promise.all([
+          apiClient.GetAllAccounts(),
+          apiClient.GetAllDividends(),
+          apiClient.GetUSDToKRW(),
+        ]);
+        const dividends = ((dividendsData as Dividend[]) ?? []).filter((d) => d.is_received);
+        const rates = await loadFxRates(dividends.map((d) => d.currency), rate as number);
+        if (!cancelled) setData({ accounts: (accountsData as Account[]) ?? [], dividends, rates });
+      } catch (err) {
+        console.error('Failed to load yearly overview:', err);
+        if (!cancelled) setData({ accounts: [], dividends: [], rates: { KRW: 1 } });
       }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
-      setMonthlyData(data);
-      setAvgPeriod(dividendMonths(selectedYear, allDates));
-    } catch (err) {
-      console.error('Failed to load yearly overview:', err);
-    } finally {
-      setLoading(false);
+  const loading = !data;
+  const accounts = data?.accounts ?? [];
+
+  // 받은 배당(세후, 오늘 환율)의 고른 해 월별 — 계좌별
+  const yearDividends = useMemo(
+    () => (data?.dividends ?? []).filter((d) => new Date(d.date).getFullYear() === selectedYear),
+    [data, selectedYear],
+  );
+  const monthlyData = useMemo(() => {
+    const out: MonthlyData = {};
+    for (const account of accounts) {
+      out[account.id] = { accountName: account.name, broker: account.broker, months: new Array(12).fill(0), total: 0, count: 0 };
     }
-  };
+    for (const div of yearDividends) {
+      const row = out[div.account_id];
+      if (!row) continue;
+      const amountInKRW = netDividendKRW(div, data!.rates);
+      row.months[new Date(div.date).getMonth()] += amountInKRW;
+      row.total += amountInKRW;
+      row.count += 1;
+    }
+    return out;
+  }, [accounts, yearDividends, data]);
+  const avgPeriod = useMemo(() => dividendMonths(selectedYear, (data?.dividends ?? []).map((d) => d.date)), [data, selectedYear]);
 
-  const formatCurrency = (value: number) => {
-    if (value === 0) return '-';
-    return `₩${value.toLocaleString('ko-KR', { maximumFractionDigits: 0 })}`;
-  };
+  const formatCurrency = (value: number) => (value === 0 ? '-' : fmtCcy(value, 'KRW'));
 
   const getMonthTotal = (month: number) => {
     return Object.values(monthlyData).reduce((sum, account) => sum + account.months[month], 0);
@@ -113,63 +91,29 @@ export default function DividendYearlyOverview() {
     return Object.values(monthlyData).reduce((sum, account) => sum + account.total, 0);
   };
 
-  const loadAssetDetails = async (account: Account) => {
-    try {
-      setModalLoading(true);
-      setSelectedAccount(account);
-      setShowAssetModal(true);
-
-      const [dividendsData, rate] = await Promise.all([
-        apiClient.GetDividendsByAccount(account.id),
-        apiClient.GetUSDToKRW(),
-      ]);
-
-      const dividends = dividendsData as Dividend[];
-      const exchangeRate = rate as number;
-
-      // 해당 연도의 배당금만 필터링
-      const yearDividends = dividends.filter(div => {
-        const divDate = new Date(div.date);
-        return divDate.getFullYear() === selectedYear;
-      });
-
-      // 자산별로 그룹화
-      const assetMap = new Map<number, AssetMonthlyData>();
-
-      yearDividends.forEach(div => {
-        if (!div.asset) return;
-
-        const divDate = new Date(div.date);
-        const month = divDate.getMonth();
-        const amountInKRW = div.currency === 'USD' 
-          ? div.amount * exchangeRate 
-          : div.amount;
-
-        if (!assetMap.has(div.asset_id)) {
-          assetMap.set(div.asset_id, {
-            assetId: div.asset_id,
-            ticker: div.asset.ticker,
-            assetName: div.asset.name,
-            months: new Array(12).fill(0),
-            total: 0,
-            count: 0,
-          });
-        }
-
-        const assetData = assetMap.get(div.asset_id)!;
-        assetData.months[month] += amountInKRW;
-        assetData.total += amountInKRW;
-        assetData.count += 1;
-      });
-
-      const sortedAssets = Array.from(assetMap.values()).sort((a, b) => b.total - a.total);
-      setAssetMonthlyData(sortedAssets);
-    } catch (err) {
-      console.error('Failed to load asset details:', err);
-    } finally {
-      setModalLoading(false);
-    }
+  const loadAssetDetails = (account: Account) => {
+    setSelectedAccount(account);
+    setShowAssetModal(true);
   };
+
+  // 팝업: 고른 계좌의 종목별 월별
+  const assetMonthlyData = useMemo(() => {
+    if (!selectedAccount || !data) return [];
+    const assetMap = new Map<number, AssetMonthlyData>();
+    for (const div of yearDividends) {
+      if (div.account_id !== selectedAccount.id || !div.asset) continue;
+      const amountInKRW = netDividendKRW(div, data.rates);
+      let assetData = assetMap.get(div.asset_id);
+      if (!assetData) {
+        assetData = { assetId: div.asset_id, ticker: div.asset.ticker, assetName: div.asset.name, months: new Array(12).fill(0), total: 0, count: 0 };
+        assetMap.set(div.asset_id, assetData);
+      }
+      assetData.months[new Date(div.date).getMonth()] += amountInKRW;
+      assetData.total += amountInKRW;
+      assetData.count += 1;
+    }
+    return Array.from(assetMap.values()).sort((a, b) => b.total - a.total);
+  }, [selectedAccount, yearDividends, data]);
 
   const monthNames = ['1월', '2월', '3월', '4월', '5월', '6월', '7월', '8월', '9월', '10월', '11월', '12월'];
 
@@ -349,9 +293,7 @@ export default function DividendYearlyOverview() {
 
               {/* 모달 내용 */}
               <div className="flex-1 overflow-auto p-6">
-                {modalLoading ? (
-                  <div className="text-center py-8 text-zinc-400">데이터 로딩 중...</div>
-                ) : assetMonthlyData.length === 0 ? (
+                {assetMonthlyData.length === 0 ? (
                   <div className="text-center py-8 text-zinc-400">배당금 기록이 없습니다.</div>
                 ) : (
                   <div className="overflow-x-auto">
@@ -384,12 +326,12 @@ export default function DividendYearlyOverview() {
                           >
                             <td className="px-4 py-3 sticky left-0 bg-ink-900 z-20">
                               <p className="font-medium text-white">
-                                {asset.ticker.includes('.KS') || asset.ticker.includes('.KQ') 
+                                {isKRTicker(asset.ticker) 
                                   ? asset.assetName 
                                   : asset.ticker}
                               </p>
                               <p className="text-xs text-zinc-400">
-                                {asset.ticker.includes('.KS') || asset.ticker.includes('.KQ')
+                                {isKRTicker(asset.ticker)
                                   ? asset.ticker
                                   : asset.assetName}
                               </p>

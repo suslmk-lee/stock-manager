@@ -8,6 +8,7 @@ import AccountSelect from '../ui/AccountSelect';
 import AddProduct from './AddProduct';
 import { assetPrimary, assetSecondary, isFundTicker, isKRTicker } from '../../utils/assetLabel';
 import { fmtCcy } from '../../utils/fx';
+import { ymd } from '../../utils/date';
 
 /**
  * 부담금 배분 만들기·고치기 — 계좌, 매달 부담금·납입일, 상품별 비율(합 100%),
@@ -17,8 +18,6 @@ import { fmtCcy } from '../../utils/fx';
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : typeof e === 'string' ? e : '저장하지 못했습니다.');
 const won = (v: number) => fmtCcy(v, 'KRW');
-const pad = (n: number) => String(n).padStart(2, '0');
-const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const num = (s: string) => Number(s.replace(/,/g, '').trim());
 const usable = (a: Asset) => isFundTicker(a.ticker) || isKRTicker(a.ticker); // 원화 상품(국내 ETF·주식·펀드)만
 

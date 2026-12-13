@@ -7,6 +7,7 @@ import { apiClient } from '../../api/client';
 import type { Account, AccumulationPlanRequest, AccumulationPlanView, Asset, Holding, PlanCondition, PlanCurrency, PlanSchedule } from '../../types/models';
 import AccountSelect from '../ui/AccountSelect';
 import AddProduct from '../pension/AddProduct';
+import { kstDate } from '../../utils/date';
 import {
   QTY_STEPS,
   accountLabel,
@@ -22,7 +23,6 @@ import {
   fmtQty,
   isFundTicker,
   isKRTicker,
-  kstDate,
   qtyUnit,
   ruleText,
 } from './planText';

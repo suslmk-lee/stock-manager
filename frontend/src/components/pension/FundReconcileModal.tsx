@@ -9,6 +9,7 @@ import Portal from '../ui/Portal';
 import DatePicker from '../ui/DatePicker';
 import { assetPrimary } from '../../utils/assetLabel';
 import { fmtCcy } from '../../utils/fx';
+import { ymd } from '../../utils/date';
 import { askConfirm } from '../ui/confirmDialog';
 
 /**
@@ -18,8 +19,6 @@ import { askConfirm } from '../ui/confirmDialog';
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : typeof e === 'string' ? e : '저장하지 못했습니다.');
 const won = (v: number) => fmtCcy(v, 'KRW');
-const pad = (n: number) => String(n).padStart(2, '0');
-const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const shortDate = (d: string) => `${d.slice(2, 4)}.${d.slice(5, 7)}.${d.slice(8, 10)}`;
 
 export default function FundReconcileModal({ accountId, item, onClose, onSaved }: { accountId: number; item: FundReconcileItem; onClose: () => void; onSaved: (msg: string) => void }) {

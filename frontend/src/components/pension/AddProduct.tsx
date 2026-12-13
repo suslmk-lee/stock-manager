@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { apiClient } from '../../api/client';
 import type { Asset } from '../../types/models';
+import { isKRTicker } from '../../utils/assetLabel';
 
 /** 목록에 없는 펀드·국내 ETF 추가 — 부담금 배분 만들기·고치기와 추가 매수 기록에서 함께 쓴다 */
 
@@ -38,7 +39,7 @@ export default function AddProduct({ known, onAdded, onError, stacked }: { known
       const existing = known.find((a) => codeOf(a.ticker) === code);
       if (existing) {
         // 꼬리표 없는 옛 기록이면 서버가 꼬리표를 붙여 돌려준다 (시세를 받을 수 있게)
-        onAdded(/\.(KS|KQ)$/i.test(existing.ticker) ? existing : ((await apiClient.CreateAsset(`${code}.KS`, existing.name, existing.type, existing.sector ?? '', 0, 0, 0)) as Asset));
+        onAdded(isKRTicker(existing.ticker) ? existing : ((await apiClient.CreateAsset(`${code}.KS`, existing.name, existing.type, existing.sector ?? '', 0, 0, 0)) as Asset));
       } else {
         // 코스피(.KS)에서 먼저, 없으면 코스닥(.KQ)
         let found: { ticker: string; name: string } | null = null;

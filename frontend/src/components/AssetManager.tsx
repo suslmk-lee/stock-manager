@@ -9,6 +9,7 @@ import AccountSelect from './ui/AccountSelect';
 import { assetPrimary, assetSecondary } from '../utils/assetLabel';
 import { accountDisplayName } from '../utils/accountLabel';
 import { askConfirm } from './ui/confirmDialog';
+import { ccyOfTicker, fmtCcy, loadFxRates, toKRW } from '../utils/fx';
 
 const SECTORS = [
   'Technology',
@@ -79,42 +80,19 @@ export default function AssetManager() {
       const assetsArray = assetsData as Asset[];
       setAccounts(accountsData as Account[]);
       
-      // 각 자산의 현재가 조회
-      const assetsWithPrices = await Promise.all(
-        assetsArray.map(async (asset) => {
-          try {
-            const priceData = await apiClient.GetCurrentPrice(asset.ticker);
-            const price = priceData as any;
-            
-            // 모든 holdings의 수량 합산
-            const totalQuantity = asset.holdings?.reduce((sum, h) => sum + h.quantity, 0) || 0;
-            
-            // USD는 환율 적용, KRW는 그대로
-            const priceInKRW = price.currency === 'USD' 
-              ? price.price * (rate as number)
-              : price.price;
-            
-            return {
-              ...asset,
-              currentPrice: priceInKRW,
-              currency: 'KRW',
-              changePercent: price.change_percent,
-              totalValue: priceInKRW * totalQuantity,
-            };
-          } catch (err) {
-            console.error(`Failed to get price for ${asset.ticker}:`, err);
-            return {
-              ...asset,
-              currentPrice: 0,
-              currency: 'KRW',
-              changePercent: 0,
-              totalValue: 0,
-            };
-          }
-        })
+      // 보유 중인 종목만 한 번에 시세 조회 (종목마다 따로 묻지 않게)
+      const tickers = Array.from(new Set(assetsArray.filter((a) => a.holdings?.some((h) => h.quantity > 0)).map((a) => a.ticker).filter(Boolean)));
+      const prices = (tickers.length > 0 ? await apiClient.GetCurrentPrices(tickers).catch(() => ({})) : {}) as Record<string, any>;
+      // 시세 통화별 원화 환율 (엔화 등)
+      const rates = await loadFxRates(Object.values(prices).map((p) => p?.currency), rate as number);
+      setAssets(
+        assetsArray.map((asset) => {
+          const p = prices[asset.ticker.toUpperCase()] || prices[asset.ticker];
+          const priceInKRW = toKRW(Number(p?.price || 0), p?.currency || ccyOfTicker(asset.ticker), rates);
+          const totalQuantity = asset.holdings?.reduce((sum, h) => sum + h.quantity, 0) || 0;
+          return { ...asset, currentPrice: priceInKRW, currency: 'KRW', changePercent: Number(p?.change_percent || 0), totalValue: priceInKRW * totalQuantity };
+        }),
       );
-      
-      setAssets(assetsWithPrices);
     } catch (err) {
       setError(err instanceof Error ? err.message : '자산 목록을 불러오는데 실패했습니다.');
       console.error('Failed to load assets:', err);
@@ -627,7 +605,7 @@ export default function AssetManager() {
                       <div className="surface-inset px-3 py-2.5">
                         <div className="label-mono">현재가</div>
                         <div className="num mt-1 text-sm font-medium text-white">
-                          ₩{asset.currentPrice?.toLocaleString('ko-KR', { maximumFractionDigits: 0 }) || '-'}
+                          {asset.currentPrice ? fmtCcy(asset.currentPrice, 'KRW') : '—'}
                           {asset.changePercent !== undefined && asset.changePercent !== 0 && (
                             <span className={`ml-2 text-xs ${asset.changePercent > 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                               {asset.changePercent > 0 ? '+' : ''}

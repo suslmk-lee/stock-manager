@@ -6,6 +6,7 @@ import DatePicker from '../ui/DatePicker';
 import Portal from '../ui/Portal';
 import { dps } from '../divscore/scoreText';
 import { accountDisplayName } from '../../utils/accountLabel';
+import { isKRTicker } from '../../utils/assetLabel';
 
 /**
  * 배당 기록으로 본 보유 수량이 앱과 다를 때 — 무엇이 다른지 계산을 보여 주고 바로 고친다.
@@ -44,7 +45,7 @@ export default function HoldingFixModal({ check: c, onClose, onDone }: { check: 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const account = accountDisplayName({ name: c.account_name, broker: c.account_broker });
-  const label = /\.(KS|KQ)$/i.test(c.ticker) ? c.asset_name : c.ticker;
+  const label = isKRTicker(c.ticker) ? c.asset_name : c.ticker;
   const money = (v: number) => dps(v, c.currency);
 
   // 매수 가격: 고른 날 종가 (사용자가 고치기 전까지 날짜를 바꾸면 다시 채운다)

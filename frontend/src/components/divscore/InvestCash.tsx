@@ -6,6 +6,7 @@ import { accountDisplayName } from '../../utils/accountLabel';
 import { getAccountType, isRestrictedAccount } from '../../utils/accountType';
 import { money } from '../cash/CashPanel';
 import { fxFeeAt, fxRuleOf } from '../../utils/fxFee';
+import { isKRTicker } from '../../utils/assetLabel';
 
 /**
  * 이 종목을 살 수 있는 예수금 — 계좌마다 지금 쓸 수 있는 금액(종목 통화)과 현재가로 살 수 있는 수량.
@@ -40,7 +41,6 @@ interface Row {
   sharesX: number | null;
 }
 
-const isKR = (ticker: string) => /\.(KS|KQ)$/i.test(ticker);
 const PENSION = new Set(['Pension', 'IRP', 'DC']);
 const shareText = (n: number | null, frac: boolean) =>
   n == null ? '' : n >= 1 || (frac && n > 0) ? `약 ${n.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}주` : '1주 미만';
@@ -50,7 +50,7 @@ function blockReason(account: Account, asset: Asset, krAccounts: Set<number>, he
   if (held) return null;
   const type = getAccountType(account);
   // 미국 종목: 국내 계좌(종합계좌)도 해외 주식을 거래하므로 계좌 종류만 본다
-  if (!isKR(asset.ticker)) return type === 'General' ? null : '해외 상장 종목을 살 수 없는 ISA·연금 계좌';
+  if (!isKRTicker(asset.ticker)) return type === 'General' ? null : '해외 상장 종목을 살 수 없는 ISA·연금 계좌';
   if (PENSION.has(type) && asset.type !== 'ETF') return '개별 주식을 살 수 없는 연금 계좌';
   // 해외 주식 계좌는 국내 종목을 들고 있을 때만 국내 주식도 거래하는 계좌로 본다 (미니스탁처럼 해외 전용 앱 제외)
   if (account.market_type === 'International' && !krAccounts.has(account.id)) return '국내 주식을 거래한 적 없는 해외 주식 계좌';
@@ -71,7 +71,7 @@ export default function InvestCash({ asset, ccy, price, ctx, rate = 0 }: { asset
       if (h.quantity <= 0) continue;
       if (Math.abs(h.quantity - Math.round(h.quantity)) > 1e-6) fracAccounts.add(h.account_id);
       if (h.asset_id === asset.id) heldBy.set(h.account_id, (heldBy.get(h.account_id) ?? 0) + h.quantity);
-      if (isKR(h.ticker || h.asset?.ticker || '')) krAccounts.add(h.account_id);
+      if (isKRTicker(h.ticker || h.asset?.ticker)) krAccounts.add(h.account_id);
     }
 
     const rows: Row[] = [];

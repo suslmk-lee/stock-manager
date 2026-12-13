@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { apiClient } from '../../api/client';
-import type { Account, Dividend, Holding, PriceHistory } from '../../types/models';
+import type { Account, Dividend, Holding } from '../../types/models';
 import { useThemeColors } from '../../appearance/AppearanceContext';
 import { LiquidityFilter, matchesLiquidity } from '../../utils/accountType';
 import { analyzeDividends, monthKeyOf } from '../../utils/dividendAnalysis';
 import { assetPrimary, assetSecondary, tickerFirst } from '../../utils/assetLabel';
+import { ccyOfTicker, fmtCcy, fmtKRWCompact, loadFxRates, loadMonthlyUsdKrw, monthUsdKrw, type FxRates } from '../../utils/fx';
 import CardIcon from '../ui/CardIcon';
+import DividendChart from '../DividendChart';
 import BrokerLogo from '../ui/BrokerLogo';
 import { IconBars, IconCalendar, IconChart, IconCoin, IconLayers, IconPercent, IconPie, IconReceipt, IconTrend } from '../ui/appIcons';
 
@@ -22,13 +24,7 @@ interface Props {
   months: number;
 }
 
-const krw = (v: number) => `₩${Math.round(v).toLocaleString('ko-KR')}`;
-const compact = (v: number) => {
-  const a = Math.abs(v);
-  if (a >= 100000000) return `${(v / 100000000).toFixed(1).replace(/\.0$/, '')}억`;
-  if (a >= 10000) return `${Math.round(v / 10000).toLocaleString('ko-KR')}만`;
-  return Math.round(v).toLocaleString('ko-KR');
-};
+const krw = (v: number) => fmtCcy(v, 'KRW');
 const pct = (v: number, d = 1) => `${v > 0 ? '+' : ''}${v.toFixed(d)}%`;
 const shortDate = (d: string) => `${d.slice(2, 4)}.${d.slice(5, 7)}.${d.slice(8, 10)}`;
 const SHOW = 15;
@@ -71,7 +67,7 @@ function ShareBar({ label, value, total, color, extra }: { label: ReactNode; val
 
 export default function DividendAnalysis({ accountId = 0, marketType = 'all', liquidity = 'all', months }: Props) {
   const tc = useThemeColors();
-  const [data, setData] = useState<{ dividends: Dividend[]; holdings: Holding[]; accounts: Account[]; rate: number; fx: Map<string, number> | null } | null>(null);
+  const [data, setData] = useState<{ dividends: Dividend[]; holdings: Holding[]; accounts: Account[]; rate: number; rates: FxRates; fx: Map<string, number> | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [limit, setLimit] = useState(SHOW);
 
@@ -79,26 +75,18 @@ export default function DividendAnalysis({ accountId = 0, marketType = 'all', li
     let cancelled = false;
     (async () => {
       try {
-        const [dividends, holdings, accounts, rate, hist] = await Promise.all([
+        const [dividends, holdings, accounts, rate, fx] = await Promise.all([
           apiClient.GetAllDividends(),
           apiClient.GetAllHoldings(),
           apiClient.GetAllAccounts(),
           apiClient.GetUSDToKRW(),
-          apiClient.GetPriceHistory('KRW=X', '5y', '1mo').catch(() => null),
+          loadMonthlyUsdKrw(),
         ]);
-        // 달별 환율 (거래소 UTC 오프셋 기준 달)
-        let fx: Map<string, number> | null = null;
-        const h = hist as PriceHistory | null;
-        if (h?.points?.length) {
-          fx = new Map();
-          const offset = typeof h.gmtoffset === 'number' ? h.gmtoffset : 2 * 3600;
-          for (const p of h.points) {
-            if (!p.close || p.close <= 0) continue;
-            const d = new Date((p.time + offset) * 1000);
-            fx.set(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`, p.close);
-          }
-        }
-        if (!cancelled) setData({ dividends: (dividends as Dividend[]) ?? [], holdings: (holdings as Holding[]) ?? [], accounts: (accounts as Account[]) ?? [], rate: (rate as number) || 0, fx });
+        const divs = (dividends as Dividend[]) ?? [];
+        const held = (holdings as Holding[]) ?? [];
+        // 투자금은 종목 통화(엔화 등)의 지금 환율로
+        const rates = await loadFxRates([...held.map((x) => ccyOfTicker(x.asset?.ticker)), ...divs.map((d) => d.currency)], (rate as number) || 0);
+        if (!cancelled) setData({ dividends: divs, holdings: held, accounts: (accounts as Account[]) ?? [], rate: (rate as number) || 0, rates, fx });
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : String(e));
       }
@@ -110,18 +98,8 @@ export default function DividendAnalysis({ accountId = 0, marketType = 'all', li
 
   const a = useMemo(() => {
     if (!data) return null;
-    const keys = data.fx ? [...data.fx.keys()].sort() : [];
-    const rateFor = (key: string) => {
-      if (!data.fx) return data.rate;
-      const exact = data.fx.get(key);
-      if (exact) return exact;
-      let found: number | undefined;
-      for (const k of keys) {
-        if (k <= key) found = data.fx.get(k);
-        else break;
-      }
-      return found ?? data.rate;
-    };
+    // 배당은 그 달 중에 받으니 그 달 환율
+    const rateFor = (key: string) => monthUsdKrw(data.fx, key, data.rate, 'during');
     return analyzeDividends({
       dividends: data.dividends,
       holdings: data.holdings,
@@ -131,7 +109,7 @@ export default function DividendAnalysis({ accountId = 0, marketType = 'all', li
         (marketType === 'all' || (marketType === 'domestic' ? acc.market_type === 'Domestic' : acc.market_type === 'International')) &&
         matchesLiquidity(acc, liquidity),
       rateFor,
-      currentRate: data.rate,
+      rates: data.rates,
       periodMonths: months,
     });
   }, [data, accountId, marketType, liquidity, months]);
@@ -203,7 +181,7 @@ export default function DividendAnalysis({ accountId = 0, marketType = 'all', li
                   <BarChart data={a.yearly} margin={{ top: 18, right: 8, left: 0, bottom: 0 }}>
                     <CartesianGrid vertical={false} stroke={tc.grid} strokeOpacity={0.5} />
                     <XAxis dataKey="year" tick={axisTick} axisLine={false} tickLine={false} />
-                    <YAxis tick={axisTick} tickFormatter={compact} width={48} axisLine={false} tickLine={false} />
+                    <YAxis tick={axisTick} tickFormatter={fmtKRWCompact} width={48} axisLine={false} tickLine={false} />
                     <Tooltip {...tooltip(krw)} />
                     <Bar dataKey="krw" name="배당" fill={tc.accent} radius={[6, 6, 0, 0]} maxBarSize={56} isAnimationActive={false} />
                   </BarChart>
@@ -227,7 +205,7 @@ export default function DividendAnalysis({ accountId = 0, marketType = 'all', li
                   <BarChart data={a.monthCompare} margin={{ top: 18, right: 8, left: 0, bottom: 0 }} barGap={2}>
                     <CartesianGrid vertical={false} stroke={tc.grid} strokeOpacity={0.5} />
                     <XAxis dataKey="month" tick={axisTick} tickFormatter={(m: number) => `${m}월`} axisLine={false} tickLine={false} interval={0} />
-                    <YAxis tick={axisTick} tickFormatter={compact} width={48} axisLine={false} tickLine={false} />
+                    <YAxis tick={axisTick} tickFormatter={fmtKRWCompact} width={48} axisLine={false} tickLine={false} />
                     <Tooltip {...tooltip(krw)} labelFormatter={(m: number) => `${m}월`} />
                     <Legend wrapperStyle={{ fontSize: 11, color: tc.muted }} iconType="circle" iconSize={8} />
                     {hasLastYear && <Bar dataKey="lastYear" name={`${a.thisYear - 1}년`} fill={LAST} radius={[4, 4, 0, 0]} isAnimationActive={false} />}
@@ -250,7 +228,7 @@ export default function DividendAnalysis({ accountId = 0, marketType = 'all', li
                 <BarChart data={a.forecast} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
                   <CartesianGrid vertical={false} stroke={tc.grid} strokeOpacity={0.5} />
                   <XAxis dataKey="label" tick={axisTick} axisLine={false} tickLine={false} interval={0} />
-                  <YAxis tick={axisTick} tickFormatter={compact} width={48} axisLine={false} tickLine={false} />
+                  <YAxis tick={axisTick} tickFormatter={fmtKRWCompact} width={48} axisLine={false} tickLine={false} />
                   <Tooltip {...tooltip(krw)} />
                   <Legend wrapperStyle={{ fontSize: 11, color: tc.muted }} iconType="circle" iconSize={8} />
                   <Bar dataKey="confirmed" name="적어 둔 예정 배당" stackId="f" fill={tc.palette[1]} isAnimationActive={false} />
@@ -363,6 +341,9 @@ export default function DividendAnalysis({ accountId = 0, marketType = 'all', li
           )}
         </>
       )}
+
+      {/* 월별 배당 — 위 카드와 같은 계좌 필터 */}
+      {data && <DividendChart dividends={a.dividends} rates={data.rates} months={months} />}
     </div>
   );
 }

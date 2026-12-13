@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { PageActions } from './shell/PageSlots';
 import SplitView from './shell/SplitView';
 import { apiClient } from '../api/client';
@@ -7,6 +7,8 @@ import { useThemeColors } from '../appearance/AppearanceContext';
 import { Plus, ArrowUpCircle, ArrowDownCircle, TrendingUp, X, Search, Info } from 'lucide-react';
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
 import { calculateFee, roundFee } from '../utils/fees';
+import { kstDate } from '../utils/date';
+import { ccyOfTicker, ccySymbol, fmtCcy } from '../utils/fx';
 import Portal from './ui/Portal';
 import DatePicker from './ui/DatePicker';
 import { IconBuy, IconHistory, IconLayers, IconSell, IconTrend, IconTrendDown, type AppIcon } from './ui/appIcons';
@@ -117,7 +119,7 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
     accountId: 0,
     assetId: 0,
     type: 'Buy' as 'Buy' | 'Sell',
-    date: new Date().toISOString().split('T')[0],
+    date: kstDate(),
     price: '',
     quantity: '',
     fee: '',
@@ -244,13 +246,17 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
     }
   };
 
+  // 계좌를 빠르게 바꾸면 늦게 온 이전 계좌 응답이 새 계좌 화면을 덮지 않게 — 마지막 요청만 반영
+  const reloadReq = useRef(0);
   const reloadAccountData = async (accountId: number) => {
+    const req = ++reloadReq.current;
     try {
       const [txData, holdingsData, pnlData] = await Promise.all([
         apiClient.GetTransactionsByAccount(accountId),
         apiClient.GetHoldingsByAccount(accountId),
         apiClient.GetRealizedPnLByAccount(accountId),
       ]);
+      if (req !== reloadReq.current) return;
       setTransactions((txData as Transaction[]) || []);
       const loadedHoldings = (holdingsData as Holding[]) || [];
       setHoldings(loadedHoldings);
@@ -263,6 +269,7 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
       if (tickers.length > 0) {
         setPriceLoading(true);
         apiClient.GetCurrentPrices(tickers).then((res: any) => {
+          if (req !== reloadReq.current) return;
           const prices: Record<string, number> = {};
           if (res && typeof res === 'object') {
             Object.entries(res).forEach(([t, v]) => {
@@ -271,7 +278,7 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
             });
           }
           setPriceMap(prices);
-        }).catch(() => {}).finally(() => setPriceLoading(false));
+        }).catch(() => {}).finally(() => { if (req === reloadReq.current) setPriceLoading(false); });
       } else {
         setPriceMap({});
       }
@@ -314,7 +321,7 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
       accountId: selectedAccount,
       assetId,
       type: 'Sell',
-      date: new Date().toISOString().split('T')[0],
+      date: kstDate(),
       price: '',
       quantity: String(holding.quantity),
       fee: '',
@@ -333,7 +340,7 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
       accountId: selectedAccount,
       assetId,
       type: 'Buy',
-      date: new Date().toISOString().split('T')[0],
+      date: kstDate(),
       price: '',
       quantity: '',
       fee: '',
@@ -518,7 +525,7 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
       accountId: selectedAccount,
       assetId: 0,
       type: 'Buy',
-      date: new Date().toISOString().split('T')[0],
+      date: kstDate(),
       price: '',
       quantity: '',
       fee: '',
@@ -572,12 +579,6 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
   const formatNumber = (n: number, fractionDigits = 0) =>
     n.toLocaleString('ko-KR', { maximumFractionDigits: fractionDigits });
 
-  const getCurrencyFromTicker = (ticker: string): string => {
-    const upper = ticker.toUpperCase();
-    if (upper.endsWith('.KS') || upper.endsWith('.KQ')) return 'KRW';
-    return 'USD';
-  };
-
   const toggleHoldingSort = (key: HoldingSortKey) =>
     setHoldingSort((prev) =>
       prev.key === key
@@ -595,21 +596,15 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
       minute: '2-digit',
     });
 
-  const formatMoney = (value: number, currency: string) => {
-    const symbol = currency === 'USD' ? '$' : '₩';
-    if (currency === 'USD') return `${symbol}${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-    return `${symbol}${Math.round(value).toLocaleString('ko-KR')}`;
-  };
-
-  const previewCurrency = getCurrencyFromTicker(selectedAsset?.ticker || '');
+  const previewCurrency = ccyOfTicker(selectedAsset?.ticker || '');
   // 입력 폼 통화 심볼: 종목 선택 시 종목 통화(미국 주식=USD) 기준, 미선택 시 계좌 통화 기준
-  const formCurrencySymbol = selectedAsset ? (previewCurrency === 'USD' ? '$' : '₩') : currencySymbol;
+  const formCurrencySymbol = selectedAsset ? ccySymbol(previewCurrency) : currencySymbol;
 
   // 실현 손익 합계 (통화별) - 티커 기준으로 통화 재정의
   const pnlSummary = useMemo(() => {
     const summary: Record<string, { total: number; count: number; wins: number }> = {};
     pnls.forEach((p) => {
-      const cur = getCurrencyFromTicker(p.asset?.ticker || '');
+      const cur = ccyOfTicker(p.asset?.ticker || '');
       if (!summary[cur]) summary[cur] = { total: 0, count: 0, wins: 0 };
       summary[cur].total += p.profit;
       summary[cur].count += 1;
@@ -666,7 +661,7 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
                 <p className="text-xs text-zinc-400 mb-1">실현 손익 ({cur})</p>
                 <p className={`text-2xl font-bold ${isProfit ? 'text-emerald-400' : 'text-rose-400'}`}>
                   {isProfit ? '+' : ''}
-                  {formatMoney(s.total, cur)}
+                  {fmtCcy(s.total, cur)}
                 </p>
                 <p className="text-xs text-zinc-500 mt-1">
                   {s.count}건 매도 · 승률 {winRate}%
@@ -694,7 +689,7 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
             })
             .map((p) => {
             const isProfit = p.profit >= 0;
-            const pnlCurrency = getCurrencyFromTicker(p.asset?.ticker || '');
+            const pnlCurrency = ccyOfTicker(p.asset?.ticker || '');
             return (
               <div
                 key={p.id}
@@ -716,14 +711,14 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
                         {assetSecondary(p.asset)} ·  {new Date(p.date).toLocaleDateString('ko-KR')} · {formatNumber(p.quantity, 4)}주
                       </p>
                       <p className="text-[11px] text-zinc-500 mt-0.5">
-                        평단 {formatMoney(p.buy_avg_price, pnlCurrency)} → 매도 {formatMoney(p.sell_price, pnlCurrency)}
+                        평단 {fmtCcy(p.buy_avg_price, pnlCurrency)} → 매도 {fmtCcy(p.sell_price, pnlCurrency)}
                       </p>
                     </div>
                   </div>
                   <div className="text-right shrink-0">
                     <p className={`text-lg font-bold ${isProfit ? 'text-emerald-400' : 'text-rose-400'}`}>
                       {isProfit ? '+' : ''}
-                      {formatMoney(p.profit, pnlCurrency)}
+                      {fmtCcy(p.profit, pnlCurrency)}
                     </p>
                     <p className={`text-xs ${isProfit ? 'text-emerald-300' : 'text-rose-300'}`}>
                       {isProfit ? '+' : ''}
@@ -832,8 +827,8 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
                   const filtered = [...holdings]
                     .filter((h) => {
                       if (holdingMarket === 'all') return true;
-                      const isKR = getCurrencyFromTicker(h.asset?.ticker || '') === 'KRW';
-                      return holdingMarket === 'kr' ? isKR : !isKR;
+                      const cur = ccyOfTicker(h.asset?.ticker || '');
+                      return holdingMarket === 'kr' ? cur === 'KRW' : cur === 'USD';
                     })
                     .filter((h) => {
                       const q = holdingSearch.trim().toLowerCase();
@@ -889,7 +884,7 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
                     const profit = marketValue - totalCost;
                     const profitPercent = totalCost > 0 ? (profit / totalCost) * 100 : 0;
                     const isProfit = profit >= 0;
-                    const currency = getCurrencyFromTicker(ticker);
+                    const currency = ccyOfTicker(ticker);
 
                     return (
                       <tr key={h.id} className="hover:bg-white/[0.025] transition-colors">
@@ -998,19 +993,19 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
                               }}
                               className="text-zinc-300 hover:text-white underline decoration-white/20 underline-offset-2"
                             >
-                              {formatMoney(h.average_price, currency)}
+                              {fmtCcy(h.average_price, currency)}
                             </button>
                           )}
                         </td>
 
                         {/* 현재가 */}
                         <td className="px-3 py-2.5 text-right whitespace-nowrap text-zinc-300">
-                          {hasPrice ? formatMoney(curPrice, currency) : '—'}
+                          {hasPrice ? fmtCcy(curPrice, currency) : '—'}
                         </td>
 
                         {/* 평가금 */}
                         <td className="px-3 py-2.5 text-right whitespace-nowrap text-white font-medium">
-                          {hasPrice ? formatMoney(marketValue, currency) : '—'}
+                          {hasPrice ? fmtCcy(marketValue, currency) : '—'}
                         </td>
 
                         {/* 손익 */}
@@ -1018,7 +1013,7 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
                           {hasPrice ? (
                             <>
                               <p className={`font-medium ${isProfit ? 'text-emerald-400' : 'text-rose-400'}`}>
-                                {isProfit ? '+' : ''}{formatMoney(profit, currency)}
+                                {isProfit ? '+' : ''}{fmtCcy(profit, currency)}
                               </p>
                               <p className={`text-xs ${isProfit ? 'text-emerald-300' : 'text-rose-300'}`}>
                                 {isProfit ? '+' : ''}{profitPercent.toFixed(2)}%
@@ -1058,9 +1053,9 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
           {(() => {
             const byCurrency: Record<string, { cost: number; value: number }> = {};
             holdings.forEach((h) => {
-              const cur = getCurrencyFromTicker(h.asset?.ticker || '');
+              const cur = ccyOfTicker(h.asset?.ticker || '');
               if (holdingMarket === 'kr' && cur !== 'KRW') return;
-              if (holdingMarket === 'us' && cur === 'KRW') return;
+              if (holdingMarket === 'us' && cur !== 'USD') return;
               const p = priceMap[h.asset?.ticker || ''];
               if (!byCurrency[cur]) byCurrency[cur] = { cost: 0, value: 0 };
               byCurrency[cur].cost += h.average_price * h.quantity;
@@ -1077,16 +1072,16 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
                       <div className="flex gap-6 flex-wrap">
                         <div>
                           <p className="text-xs text-zinc-500">총 매입원가 ({cur})</p>
-                          <p className="text-base font-bold text-white">{formatMoney(cost, cur)}</p>
+                          <p className="text-base font-bold text-white">{fmtCcy(cost, cur)}</p>
                         </div>
                         <div>
                           <p className="text-xs text-zinc-500">총 평가금 ({cur})</p>
-                          <p className="text-base font-bold text-white">{formatMoney(value, cur)}</p>
+                          <p className="text-base font-bold text-white">{fmtCcy(value, cur)}</p>
                         </div>
                         <div>
                           <p className="text-xs text-zinc-500">총 손익 ({cur})</p>
                           <p className={`text-base font-bold ${isProfit ? 'text-emerald-400' : 'text-rose-400'}`}>
-                            {isProfit ? '+' : ''}{formatMoney(profit, cur)}
+                            {isProfit ? '+' : ''}{fmtCcy(profit, cur)}
                           </p>
                         </div>
                       </div>
@@ -1109,7 +1104,7 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
     ? (() => {
         const h = detailHolding;
         const ticker = h.asset?.ticker || '';
-        const cur = getCurrencyFromTicker(ticker);
+        const cur = ccyOfTicker(ticker);
         const price = detailInfo?.price;
         const info = detailInfo?.info;
         const curPrice = Number(price?.price ?? priceMap[ticker] ?? 0);
@@ -1148,7 +1143,7 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
             {/* 현재가 */}
             <div className="flex items-baseline gap-3 mb-4">
               <span className="text-2xl font-bold text-white">
-                {hasPrice ? formatMoney(curPrice, cur) : '—'}
+                {hasPrice ? fmtCcy(curPrice, cur) : '—'}
               </span>
               {hasPrice && changePercent !== 0 && (
                 <span className={`text-sm font-medium ${changePercent > 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
@@ -1203,14 +1198,14 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
                       axisLine={false}
                       tickLine={false}
                       tickFormatter={(v: number) =>
-                        cur === 'USD' ? `$${v.toFixed(0)}` : `₩${Math.round(v).toLocaleString('ko-KR')}`
+                        cur === 'USD' ? `$${v.toFixed(0)}` : fmtCcy(v, cur)
                       }
                     />
                     <Tooltip
                       contentStyle={{ ...tc.tooltip.contentStyle, fontSize: 12 }}
                       labelStyle={tc.tooltip.labelStyle}
                       itemStyle={tc.tooltip.itemStyle}
-                      formatter={(v: number) => [formatMoney(v, cur), '종가']}
+                      formatter={(v: number) => [fmtCcy(v, cur), '종가']}
                     />
                     <Line type="monotone" dataKey="close" stroke={tc.accent} strokeWidth={2} dot={false} />
                   </LineChart>
@@ -1228,17 +1223,17 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
                 </div>
                 <div>
                   <p className="label-mono mb-0.5">평단가</p>
-                  <p className="text-white font-medium">{formatMoney(h.average_price, cur)}</p>
+                  <p className="text-white font-medium">{fmtCcy(h.average_price, cur)}</p>
                 </div>
                 <div>
                   <p className="label-mono mb-0.5">평가금</p>
-                  <p className="text-white font-medium">{hasPrice ? formatMoney(marketValue, cur) : '—'}</p>
+                  <p className="text-white font-medium">{hasPrice ? fmtCcy(marketValue, cur) : '—'}</p>
                 </div>
                 <div>
                   <p className="label-mono mb-0.5">평가 손익</p>
                   {hasPrice ? (
                     <p className={`font-medium ${isProfit ? 'text-emerald-400' : 'text-rose-400'}`}>
-                      {isProfit ? '+' : ''}{formatMoney(profit, cur)}
+                      {isProfit ? '+' : ''}{fmtCcy(profit, cur)}
                       <span className="text-xs ml-1">({isProfit ? '+' : ''}{profitPercent.toFixed(2)}%)</span>
                     </p>
                   ) : (
@@ -1302,7 +1297,7 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
       ) : (
         listHoldings.map((h) => {
           const ticker = h.asset?.ticker || '';
-          const cur = getCurrencyFromTicker(ticker);
+          const cur = ccyOfTicker(ticker);
           const price = priceMap[ticker] ?? 0;
           const value = price * h.quantity;
           const pct = price > 0 && h.average_price > 0 ? ((price - h.average_price) / h.average_price) * 100 : null;
@@ -1323,7 +1318,7 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
                 <span className="mt-0.5 block truncate font-mono text-[10.5px] text-zinc-500">{assetSecondary(h.asset) || ticker} · {h.quantity.toLocaleString()}주</span>
               </span>
               <span className="text-right">
-                <span className="num block text-[13px] text-zinc-200">{price > 0 ? formatMoney(value, cur) : '—'}</span>
+                <span className="num block text-[13px] text-zinc-200">{price > 0 ? fmtCcy(value, cur) : '—'}</span>
                 {pct !== null && <span className={`num mt-0.5 block text-[10.5px] ${pct >= 0 ? 'text-mint-300' : 'text-rose-300'}`}>{pct >= 0 ? '+' : ''}{pct.toFixed(2)}%</span>}
               </span>
             </button>
@@ -1388,7 +1383,7 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
       {/* 실현 손익 상세 모달 */}
       {selectedPnl && (() => {
         const p = selectedPnl;
-        const cur = getCurrencyFromTicker(p.asset?.ticker || '');
+        const cur = ccyOfTicker(p.asset?.ticker || '');
         const isProfit = p.profit >= 0;
         const costBasis = p.buy_avg_price * p.quantity;
         const proceeds = p.sell_price * p.quantity;
@@ -1431,7 +1426,7 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
                   <p className="text-xs text-zinc-400 mb-1">실현 손익 ({cur})</p>
                   <div className="flex items-baseline gap-2">
                     <span className={`text-2xl font-bold ${isProfit ? 'text-emerald-400' : 'text-rose-400'}`}>
-                      {isProfit ? '+' : ''}{formatMoney(p.profit, cur)}
+                      {isProfit ? '+' : ''}{fmtCcy(p.profit, cur)}
                     </span>
                     <span className={`text-sm font-medium ${isProfit ? 'text-emerald-300' : 'text-rose-300'}`}>
                       ({isProfit ? '+' : ''}{p.profit_percent.toFixed(2)}%)
@@ -1451,23 +1446,23 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
                   </div>
                   <div>
                     <p className="label-mono mb-0.5">평균 매수가</p>
-                    <p className="text-white font-medium">{formatMoney(p.buy_avg_price, cur)}</p>
+                    <p className="text-white font-medium">{fmtCcy(p.buy_avg_price, cur)}</p>
                   </div>
                   <div>
                     <p className="label-mono mb-0.5">매도가</p>
-                    <p className="text-white font-medium">{formatMoney(p.sell_price, cur)}</p>
+                    <p className="text-white font-medium">{fmtCcy(p.sell_price, cur)}</p>
                   </div>
                   <div>
                     <p className="label-mono mb-0.5">매입 원가</p>
-                    <p className="text-white font-medium">{formatMoney(costBasis, cur)}</p>
+                    <p className="text-white font-medium">{fmtCcy(costBasis, cur)}</p>
                   </div>
                   <div>
                     <p className="label-mono mb-0.5">매도 금액</p>
-                    <p className="text-white font-medium">{formatMoney(proceeds, cur)}</p>
+                    <p className="text-white font-medium">{fmtCcy(proceeds, cur)}</p>
                   </div>
                   <div>
                     <p className="label-mono mb-0.5">수수료</p>
-                    <p className="text-white font-medium">{formatMoney(p.fee, cur)}</p>
+                    <p className="text-white font-medium">{fmtCcy(p.fee, cur)}</p>
                   </div>
                   <div>
                     <p className="label-mono mb-0.5">계좌</p>
@@ -1495,7 +1490,7 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
       {selectedTx && (() => {
         const tx = selectedTx;
         const isBuy = tx.type === 'Buy';
-        const cur = getCurrencyFromTicker(tx.asset?.ticker || '');
+        const cur = ccyOfTicker(tx.asset?.ticker || '');
         const gross = tx.price * tx.quantity;
         const total = gross + (isBuy ? tx.fee : -tx.fee);
         return (
@@ -1645,7 +1640,7 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
                     >
                       <p className="text-xs text-zinc-400 mb-1">{isBuy ? '총 지불액' : '실수령액'} ({cur})</p>
                       <span className={`text-2xl font-bold ${isBuy ? 'text-mint-400' : 'text-rose-400'}`}>
-                        {formatMoney(total, cur)}
+                        {fmtCcy(total, cur)}
                       </span>
                     </div>
 
@@ -1653,7 +1648,7 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
                     <div className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
                       <div>
                         <p className="label-mono mb-0.5">{isBuy ? '매수가' : '매도가'}</p>
-                        <p className="text-white font-medium">{formatMoney(tx.price, cur)}</p>
+                        <p className="text-white font-medium">{fmtCcy(tx.price, cur)}</p>
                       </div>
                       <div>
                         <p className="label-mono mb-0.5">수량</p>
@@ -1661,11 +1656,11 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
                       </div>
                       <div>
                         <p className="label-mono mb-0.5">거래 금액</p>
-                        <p className="text-white font-medium">{formatMoney(gross, cur)}</p>
+                        <p className="text-white font-medium">{fmtCcy(gross, cur)}</p>
                       </div>
                       <div>
                         <p className="label-mono mb-0.5">수수료</p>
-                        <p className="text-white font-medium">{formatMoney(tx.fee, cur)}</p>
+                        <p className="text-white font-medium">{fmtCcy(tx.fee, cur)}</p>
                       </div>
                       <div>
                         <p className="label-mono mb-0.5">거래일</p>
@@ -1961,7 +1956,7 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
                             </span>
                             {h && (
                               <span className="shrink-0 text-xs text-zinc-400">
-                                {formatNumber(h.quantity, 4)}주 · 평단 {formatMoney(h.average_price, getCurrencyFromTicker(a.ticker))}
+                                {formatNumber(h.quantity, 4)}주 · 평단 {fmtCcy(h.average_price, ccyOfTicker(a.ticker))}
                               </span>
                             )}
                           </button>
@@ -1972,7 +1967,7 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
                   {formData.type === 'Sell' && selectedHolding && (
                     <p className="text-xs text-zinc-400 mt-1">
                       보유 수량: {formatNumber(selectedHolding.quantity, 4)}주 · 평단:{' '}
-                      {formatMoney(selectedHolding.average_price, getCurrencyFromTicker(selectedAsset?.ticker || ''))}
+                      {fmtCcy(selectedHolding.average_price, ccyOfTicker(selectedAsset?.ticker || ''))}
                     </p>
                   )}
                 </div>
@@ -2086,10 +2081,10 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
                     <div className="surface-inset p-3">
                       <div className="flex items-center justify-between text-sm">
                         <span className="text-zinc-400">
-                          {formatMoney(p, previewCurrency)} × {formatNumber(q, 4)}주
+                          {fmtCcy(p, previewCurrency)} × {formatNumber(q, 4)}주
                         </span>
                         <span className="text-white font-semibold">
-                          = {formatMoney(gross, previewCurrency)}
+                          = {fmtCcy(gross, previewCurrency)}
                         </span>
                       </div>
                       {f > 0 && (
@@ -2098,7 +2093,7 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
                           <span>
                             {formData.type === 'Buy' ? '실제 지불액' : '실수령액'}:{' '}
                             <span className={`font-semibold ${formData.type === 'Buy' ? 'text-mint-300' : 'text-rose-300'}`}>
-                              {formatMoney(net, previewCurrency)}
+                              {fmtCcy(net, previewCurrency)}
                             </span>
                           </span>
                         </div>
@@ -2124,7 +2119,7 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
                         }`}
                       >
                         {pnlPreview.profit >= 0 ? '+' : ''}
-                        {formatMoney(pnlPreview.profit, previewCurrency)}
+                        {fmtCcy(pnlPreview.profit, previewCurrency)}
                       </p>
                       <p
                         className={`text-sm ${
@@ -2136,7 +2131,7 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
                       </p>
                     </div>
                     <p className="text-xs text-zinc-500 mt-1">
-                      매입원가 {formatMoney(pnlPreview.costBasis, previewCurrency)} (평단 {formatMoney(pnlPreview.buyAvg, previewCurrency)})
+                      매입원가 {fmtCcy(pnlPreview.costBasis, previewCurrency)} (평단 {fmtCcy(pnlPreview.buyAvg, previewCurrency)})
                     </p>
                   </div>
                 )}

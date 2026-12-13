@@ -130,23 +130,6 @@ export interface Dividend {
   asset?: Asset;
 }
 
-export interface MonthlyDividend {
-  year: number;
-  month: number;
-  total: number;
-  count: number;
-  label: string;
-}
-
-export interface DividendStats {
-  total_dividends: number;
-  total_tax: number;
-  net_dividends: number;
-  received_count: number;
-  pending_count: number;
-  average_dividend: number;
-}
-
 export interface RealizedPnL {
   id: number;
   transaction_id: number;
@@ -1157,13 +1140,6 @@ export interface PriceZone {
 
 export interface PriceZoneRow extends PriceZone {
   name: string;
-}
-
-export interface PriceZoneList {
-  date: string;
-  updated_at: string | null;
-  held: number;
-  rows: PriceZoneRow[];
 }
 
 export interface PriceZoneDetail {

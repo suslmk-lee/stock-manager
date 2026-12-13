@@ -1,6 +1,7 @@
 import type { HoldingCheck } from '../../types/models';
 import BrokerLogo from '../ui/BrokerLogo';
 import { accountDisplayName } from '../../utils/accountLabel';
+import { isKRTicker } from '../../utils/assetLabel';
 import { dps } from './scoreText';
 
 /** 계좌마다 최근 배당 기록으로 본 보유 수량 — 앱과 다르면 '확인'으로 고친다 (withTicker: 여러 종목을 함께 보일 때) */
@@ -25,7 +26,7 @@ export default function HoldingCheckList({ items, withTicker, onFix }: { items: 
             <BrokerLogo broker={c.account_broker} className="h-7 w-16 shrink-0" />
             <span className="min-w-0 flex-1">
               <span className="flex items-baseline gap-2 text-[13px] text-zinc-100">
-                {withTicker && <span className="shrink-0 font-medium">{/\.(KS|KQ)$/i.test(c.ticker) ? c.asset_name : c.ticker}</span>}
+                {withTicker && <span className="shrink-0 font-medium">{isKRTicker(c.ticker) ? c.asset_name : c.ticker}</span>}
                 <span className={`truncate ${withTicker ? 'text-[11.5px] text-zinc-400' : ''}`}>{accountDisplayName({ name: c.account_name, broker: c.account_broker })}</span>
               </span>
               <span className="num block truncate text-[11px] text-zinc-500">

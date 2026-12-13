@@ -1,4 +1,5 @@
 import { apiClient } from '../api/client';
+import type { PriceHistory } from '../types/models';
 
 /**
  * 여러 통화 → 원화. 달러는 앱 환율(GetUSDToKRW)을 그대로 쓰고, 엔화 등 그 밖의 통화는 {통화}KRW=X 시세로 바꾼다.
@@ -28,6 +29,9 @@ export function ccyOfTicker(ticker?: string | null): string {
   for (const [suf, ccy] of SUFFIX_CCY) if (u.endsWith(suf)) return ccy;
   return 'USD';
 }
+
+/** 배당 기록 통화: 달러 종목만 달러, 그 밖(원화·엔화 …)은 원화 — 엔화 배당은 원화로 바꿔 기록한다 */
+export const dividendCcyOfTicker = (ticker?: string | null) => (ccyOfTicker(ticker) === 'USD' ? 'USD' : 'KRW');
 
 /** 통화 이름 정리 — 원화·달러·엔화는 대문자로, 펜스(GBp) 같은 1/100 단위는 그대로 */
 export function normCcy(ccy?: string | null): string {
@@ -96,6 +100,10 @@ export function toKRW(v: number, ccy: string | null | undefined, rates: FxRates)
   return r > 0 ? v * r : 0;
 }
 
+/** 배당 한 건의 세후 원화 (기록 금액 − 세금, 오늘 환율) — 배당 화면·연간 현황·종목 상세 합계가 함께 쓴다 */
+export const netDividendKRW = (d: { amount: number; tax?: number | null; currency?: string | null }, rates: FxRates) =>
+  toKRW(d.amount - (d.tax || 0), d.currency, rates);
+
 /** 통화 → 통화 (원화를 거쳐). 환율을 모르면 0 */
 export function convertCcy(v: number, from: string | null | undefined, to: string | null | undefined, rates: FxRates): number {
   const f = normCcy(from) || 'KRW';
@@ -105,6 +113,43 @@ export function convertCcy(v: number, from: string | null | undefined, to: strin
   if (t === 'KRW') return krw;
   const r = rates[t];
   return r > 0 ? krw / r : 0;
+}
+
+/** 달별 원/달러 (KRW=X 월봉 종가, 'YYYY-MM' → 환율, 오래된 달부터). 못 받으면 null */
+export async function loadMonthlyUsdKrw(): Promise<Map<string, number> | null> {
+  try {
+    const h = (await apiClient.GetPriceHistory('KRW=X', '5y', '1mo')) as PriceHistory | null;
+    // 거래소 UTC 오프셋(gmtoffset)이 있으면 그것으로, 없으면 런던 BST 기준 2시간 보정
+    const offset = typeof h?.gmtoffset === 'number' ? h.gmtoffset : 2 * 3600;
+    const rows: [string, number][] = [];
+    for (const p of h?.points ?? []) {
+      if (!p.close || p.close <= 0) continue;
+      const d = new Date((p.time + offset) * 1000);
+      rows.push([`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`, p.close]);
+    }
+    rows.sort((a, b) => a[0].localeCompare(b[0]));
+    return rows.length > 0 ? new Map(rows) : null;
+  } catch (e) {
+    console.error('Failed to load USD/KRW history:', e);
+    return null;
+  }
+}
+
+/**
+ * 그 달(YYYY-MM)의 원/달러 — 같은 달은 어느 화면에서나 같은 값.
+ * 'start': 월초에 남긴 값(스냅샷)이라 전월 종가(= 그 달 월초 환율)부터, 'during': 그 달 중의 값(배당)이라 그 달 종가부터.
+ * 없으면 가까운 앞 달, 그래도 없으면 지금 환율.
+ */
+export function monthUsdKrw(fx: Map<string, number> | null, key: string, current: number, at: 'start' | 'during'): number {
+  if (!fx) return current;
+  const exact = fx.get(key);
+  if (at === 'during' && exact) return exact;
+  let before: number | undefined;
+  for (const [k, v] of fx) {
+    if (k >= key) break;
+    before = v;
+  }
+  return before ?? exact ?? current;
 }
 
 const FLAG: Record<string, string> = { KRW: '🇰🇷', USD: '🇺🇸', JPY: '🇯🇵', CNY: '🇨🇳', HKD: '🇭🇰', TWD: '🇹🇼', EUR: '🇪🇺', GBP: '🇬🇧', GBp: '🇬🇧', CAD: '🇨🇦', AUD: '🇦🇺', SGD: '🇸🇬' };
@@ -117,6 +162,18 @@ const NO_DECIMALS = new Set(['KRW', 'JPY', 'TWD', 'GBp']);
 
 /** 통화 기호 */
 export const ccySymbol = (ccy?: string | null) => SYMBOL[normCcy(ccy)] ?? `${normCcy(ccy)} `;
+
+/** 그래프 눈금용 짧은 원화 (1.2억 · 1.0억 · 3,400만 · ₩5,000) */
+export const fmtKRWShort = (v: number) =>
+  v >= 1e8 ? `${(v / 1e8).toFixed(1)}억` : v >= 1e4 ? `${Math.round(v / 1e4).toLocaleString('ko-KR')}만` : fmtCcy(v, 'KRW');
+
+/** 그래프 눈금용 짧은 원화, 기호 없이 (1.2억 · 1억 · 3,400만 · 5,000 · -3만) */
+export function fmtKRWCompact(v: number): string {
+  const a = Math.abs(v);
+  if (a >= 1e8) return `${(v / 1e8).toFixed(1).replace(/\.0$/, '')}억`;
+  if (a >= 1e4) return `${Math.round(v / 1e4).toLocaleString('ko-KR')}만`;
+  return Math.round(v).toLocaleString('ko-KR');
+}
 
 /** 금액 표시 (₩1,234 · $12.34 · ¥961) — 마이너스는 −₩1,234 */
 export function fmtCcy(v: number, ccy?: string | null, opts: { decimals?: number } = {}): string {

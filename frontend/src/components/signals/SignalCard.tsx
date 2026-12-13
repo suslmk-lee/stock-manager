@@ -7,6 +7,7 @@ import Chip from '../ui/Chip';
 import ProfileChip from './ProfileChip';
 import { getAccountTypeMeta } from '../../utils/accountType';
 import { assetPrimary, assetSecondary } from '../../utils/assetLabel';
+import { fmtCcy } from '../../utils/fx';
 
 export type FilterValue = 'all' | 'SELL' | 'BUY' | 'CONFLICT' | 'HOLD';
 
@@ -72,7 +73,7 @@ const MULTIPLE_CODES = new Set(['per_low', 'pbr_low', 'per_high', 'pbr_high']);
 // 수익 실현 묶음에 속하는 매도 체크 (나머지 매도 체크는 위험 관리 묶음)
 const SELL_PROFIT_CODES = new Set(['take_profit', 'trailing_stop', 'annualized_return', 'weight_drift', 'yield_compression', 'vol_overheat', 'rsi_overbought', 'mfi_overbought', 'per_high', 'pbr_high', 'per_avg_high', 'pbr_avg_high']);
 
-export const fmtKrw = (v: number) => `₩${Math.round(v).toLocaleString('ko-KR')}`;
+export const fmtKrw = (v: number) => fmtCcy(v, 'KRW');
 export const fmtSignedKrw = (v: number) => `${v < 0 ? '-' : '+'}₩${Math.abs(Math.round(v)).toLocaleString('ko-KR')}`;
 export const fmtNum = (v: number, d = 1) => v.toLocaleString('ko-KR', { maximumFractionDigits: d, minimumFractionDigits: 0 });
 export const fmtPct = (v: number, d = 1) => `${fmtNum(v, d)}%`;

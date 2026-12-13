@@ -3,7 +3,7 @@ import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContai
 import { apiClient } from '../../api/client';
 import type { DivScoreDetail, DivScoreRow, DivScoreWeights, HoldingCheck, HoldingWithDetails, MissingDividend } from '../../types/models';
 import { useThemeColors } from '../../appearance/AppearanceContext';
-import { assetPrimary, assetSecondary, tickerFirst } from '../../utils/assetLabel';
+import { assetPrimary, assetSecondary, isKRTicker, tickerFirst } from '../../utils/assetLabel';
 import { dps, PART_KEYS, PART_LABEL, partPoints, partReason, pct, shortMonth, signedPct, STATUS_META } from './scoreText';
 import PaymentHistory from './PaymentHistory';
 import BrokerLogo from '../ui/BrokerLogo';
@@ -35,7 +35,7 @@ export function MissingList({ items, onRecord }: { items: MissingDividend[]; onR
           <BrokerLogo broker={m.account_broker} className="h-7 w-16 shrink-0" />
           <span className="min-w-0 flex-1">
             <span className="flex items-baseline gap-2 text-[13px] text-zinc-100">
-              <span className="shrink-0 font-medium">{/\.(KS|KQ)$/i.test(m.ticker) ? m.asset_name : m.ticker}</span>
+              <span className="shrink-0 font-medium">{isKRTicker(m.ticker) ? m.asset_name : m.ticker}</span>
               <span className="truncate text-[11.5px] text-zinc-400">{accountDisplayName({ name: m.account_name, broker: m.account_broker })}</span>
             </span>
             <span className="num block text-[11px] text-zinc-500">

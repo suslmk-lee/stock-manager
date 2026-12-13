@@ -7,10 +7,9 @@ import Portal from '../ui/Portal';
 import { dps } from './scoreText';
 import { accountDisplayName } from '../../utils/accountLabel';
 import { fmtCcy, loadFxRates, normCcy } from '../../utils/fx';
+import { ymd } from '../../utils/date';
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : typeof e === 'string' ? e : '저장하지 못했습니다.');
-const pad = (n: number) => String(n).padStart(2, '0');
-const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
 /** 기록 누락 회차를 받은 배당으로 바로 기록 (금액은 예상 세후 금액으로 채워 두고 고칠 수 있다) */
 export default function RecordMissingModal({ item, onClose, onSaved }: { item: MissingDividend; onClose: () => void; onSaved: (msg: string) => void }) {

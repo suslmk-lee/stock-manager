@@ -1,12 +1,13 @@
 import type { Account, AccumulationPlanRequest, AccumulationPlanView, Asset, PlanCurrency } from '../../types/models';
+import { kstDate } from '../../utils/date';
+import { isFundTicker, isKRTicker } from '../../utils/assetLabel';
 
 // 주식 모으기 화면의 문구·숫자 표기와 기본값
 
 export const WEEKDAY_LABELS = ['일', '월', '화', '수', '목', '금', '토'];
 
-export const isFundTicker = (ticker: string) => /^FUND:/i.test(ticker);
-export const currencyOfTicker = (ticker: string): PlanCurrency => (/\.(KS|KQ)$/i.test(ticker) || isFundTicker(ticker) ? 'KRW' : 'USD');
-export const isKRTicker = (ticker: string) => /\.(KS|KQ)$/i.test(ticker);
+export { isFundTicker, isKRTicker };
+export const currencyOfTicker = (ticker: string): PlanCurrency => (isKRTicker(ticker) || isFundTicker(ticker) ? 'KRW' : 'USD');
 /** 수량 단위 이름: 펀드는 좌 */
 export const qtyUnit = (ticker = '') => (isFundTicker(ticker) ? '좌' : '주');
 
@@ -84,12 +85,6 @@ export function floorQty(amountInAssetCcy: number, price: number, step: number):
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
-/** 한국 시각 기준 날짜 YYYY-MM-DD */
-export function kstDate(d = new Date(), addDays = 0): string {
-  const t = new Date(d.getTime() + 9 * 3600_000 + addDays * 86400_000);
-  return `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}`;
-}
-
 /** 다음 평일 (YYYY-MM-DD 기준) */
 function nextWeekday(day: string): string {
   const t = new Date(`${day}T00:00:00Z`);
@@ -127,15 +122,6 @@ export function nextText(plan: Pick<AccumulationPlanView, 'next_date' | 'asset'>
   if (plan.next_date < today) return `${plan.next_date.slice(5).replace('-', '/').replace(/^0/, '')} 장 · 기록 대기`;
   const when = plan.next_date === today ? '오늘' : plan.next_date === tomorrow ? '내일' : fmtDay(plan.next_date);
   return fund ? when : us ? `${when} 밤 미국 장` : `${when} 장 마감 후`;
-}
-
-/** 한 달 거래일 기준 예상 횟수 (요약용) */
-export function monthlyTimes(p: Pick<AccumulationPlanRequest, 'schedule' | 'weekdays'>): number {
-  if (p.schedule === 'daily') return 21;
-  if (p.schedule === 'monthly') return 1;
-  let n = 0;
-  for (let d = 1; d <= 5; d++) if ((p.weekdays >> d) & 1) n++;
-  return (n * 52) / 12;
 }
 
 /**
