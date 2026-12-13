@@ -13,6 +13,7 @@ type ExchangeRateService struct {
 	cache      map[string]float64
 	cacheTime  time.Time
 	cacheMutex sync.RWMutex
+	fetch      func() (float64, error) // nil 이면 exchangerate-api.com (테스트에서 바꾼다)
 }
 
 func NewExchangeRateService() *ExchangeRateService {
@@ -37,24 +38,24 @@ func (s *ExchangeRateService) GetUSDToKRW() (float64, error) {
 	}
 	s.cacheMutex.RUnlock()
 
-	// Try exchangerate-api.com (free tier)
-	rate, err := s.fetchFromExchangeRateAPI()
+	fetch := s.fetch
+	if fetch == nil {
+		fetch = s.fetchFromExchangeRateAPI
+	}
+	rate, err := fetch()
+	s.cacheMutex.Lock()
+	defer s.cacheMutex.Unlock()
 	if err == nil {
-		s.cacheMutex.Lock()
 		s.cache["USDKRW"] = rate
 		s.cacheTime = time.Now()
-		s.cacheMutex.Unlock()
 		return rate, nil
 	}
-
-	// Fallback to a default rate if API fails
-	defaultRate := 1300.0
-	s.cacheMutex.Lock()
-	s.cache["USDKRW"] = defaultRate
-	s.cacheTime = time.Now()
-	s.cacheMutex.Unlock()
-
-	return defaultRate, nil
+	// 실패하면 마지막으로 받은 환율을 (오래됐어도) 그대로 쓰고 한 시간 뒤 다시 받는다 — 없으면 오류
+	if last := s.cache["USDKRW"]; last > 0 {
+		s.cacheTime = time.Now()
+		return last, nil
+	}
+	return 0, fmt.Errorf("USD/KRW 환율 조회 실패: %w", err)
 }
 
 func (s *ExchangeRateService) fetchFromExchangeRateAPI() (float64, error) {

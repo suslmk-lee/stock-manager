@@ -594,10 +594,10 @@ func (s *SignalService) buildSignalReportNow() (*SignalReport, error) {
 	}
 
 	usdKRW, _ := s.exchange.GetUSDToKRW()
-	if usdKRW <= 0 {
-		usdKRW = 1300 // 환율 조회 실패 시 서비스 기본값과 동일
-	}
 	wg.Wait()
+	if usdKRW <= 0 {
+		usdKRW = NewFxLookup(fxHist, 0)(now) // 환율 조회 실패 — 받아 둔 환율 일봉의 마지막 종가 (그것도 없으면 달러 종목은 시세 없음)
+	}
 
 	for _, id := range order {
 		in := inputs[id]
