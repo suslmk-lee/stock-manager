@@ -82,7 +82,7 @@ func setupRouter() *gin.Engine {
 		corsConfig.AllowAllOrigins = true
 	}
 	corsConfig.AllowMethods = []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"}
-	corsConfig.AllowHeaders = []string{"Origin", "Content-Length", "Content-Type", "Authorization"}
+	corsConfig.AllowHeaders = []string{"Origin", "Content-Length", "Content-Type", "Authorization", "X-API-Key"}
 	r.Use(cors.New(corsConfig))
 
 	r.GET("/health", func(c *gin.Context) {
@@ -98,11 +98,16 @@ func setupRouter() *gin.Engine {
 }
 
 func apiKeyAuthMiddleware() gin.HandlerFunc {
-	return apiKeyAuth(strings.TrimSpace(os.Getenv("API_KEY")), strings.TrimSpace(os.Getenv("API_KEY_READONLY")))
+	fullKey := strings.TrimSpace(os.Getenv("API_KEY"))
+	// 키를 빠뜨린 배포가 모든 데이터를 공개하지 않게 — 일부러 공개할 때만 ALLOW_PUBLIC_API=1
+	if fullKey == "" && os.Getenv("ALLOW_PUBLIC_API") != "1" {
+		log.Fatal("API_KEY is not set; refusing to serve /api publicly (set ALLOW_PUBLIC_API=1 to allow)")
+	}
+	return apiKeyAuth(fullKey, strings.TrimSpace(os.Getenv("API_KEY_READONLY")))
 }
 
 // apiKeyAuth — fullKey(API_KEY)는 모든 요청을, readOnlyKey(API_KEY_READONLY)는 GET·HEAD 만 허용한다.
-// fullKey 가 비어 있으면 지금처럼 공개로 둔다(읽기 전용 키만 있는 설정도 쓰기까지 공개이므로 경고한다).
+// fullKey 가 비어 있으면(ALLOW_PUBLIC_API=1 일 때만 여기까지 온다) 공개로 둔다(읽기 전용 키만 있는 설정도 쓰기까지 공개이므로 경고한다).
 func apiKeyAuth(fullKey, readOnlyKey string) gin.HandlerFunc {
 	if fullKey == "" {
 		if readOnlyKey != "" {

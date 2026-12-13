@@ -366,7 +366,7 @@ go run ./cmd/migrate/
 
 ### API 인증 (Fly.io 백엔드)
 
-클라우드 백엔드는 `API_KEY` 환경변수가 설정되면 모든 `/api/*` 요청에 인증을 요구합니다.
+클라우드 백엔드는 모든 `/api/*` 요청에 `API_KEY` 인증을 요구합니다.
 
 ```
 Authorization: Bearer <API_KEY>
@@ -374,7 +374,7 @@ Authorization: Bearer <API_KEY>
 X-API-Key: <API_KEY>
 ```
 
-- `API_KEY` 미설정 시: 인증 없이 공개 접근 (경고 로그 출력, `API_KEY_READONLY` 만 있어도 공개)
+- `API_KEY` 미설정 시: 서버가 시작하지 않습니다. 일부러 공개로 띄우려면 `ALLOW_PUBLIC_API=1` (경고 로그 출력, `API_KEY_READONLY` 만 있어도 공개)
 - `API_KEY` 설정 시: 키 없는 요청은 `401 Unauthorized` 반환
 - `API_KEY_READONLY` 설정 시: 그 키로는 `GET`·`HEAD` 만 허용, 다른 메서드는 `403 {"error":"read-only key"}` (개인 대시보드용 — `API_DOCS.md` §11)
 - 키는 상수 시간으로 비교합니다

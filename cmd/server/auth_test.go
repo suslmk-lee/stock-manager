@@ -3,12 +3,14 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"testing"
 
 	"github.com/gin-gonic/gin"
 )
 
-// 전체 키는 모두, 읽기 전용 키는 GET·HEAD 만, 그 밖의 키는 401. 키를 하나도 두지 않으면 공개.
+// 전체 키는 모두, 읽기 전용 키는 GET·HEAD 만, 그 밖의 키는 401. 키를 하나도 두지 않으면 공개 (ALLOW_PUBLIC_API=1 일 때만 — 아래 테스트).
 func TestAPIKeyAuth(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	const full, ro = "full-key", "read-only-key"
@@ -65,5 +67,27 @@ func TestAPIKeyAuth(t *testing.T) {
 				t.Fatalf("403 본문 %s", w.Body.String())
 			}
 		})
+	}
+}
+
+// API_KEY 가 비어 있으면 ALLOW_PUBLIC_API=1 없이는 서버를 띄우지 않는다
+func TestAPIKeyRequired(t *testing.T) {
+	if os.Getenv("SM_TEST_API_KEY_CHILD") == "1" {
+		apiKeyAuthMiddleware()
+		return
+	}
+	run := func(env ...string) error {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestAPIKeyRequired$")
+		cmd.Env = append(os.Environ(), append([]string{"SM_TEST_API_KEY_CHILD=1", "API_KEY_READONLY="}, env...)...)
+		return cmd.Run()
+	}
+	if err := run("API_KEY=", "ALLOW_PUBLIC_API="); err == nil {
+		t.Fatal("API_KEY 없이 시작하면 안 된다")
+	}
+	if err := run("API_KEY=", "ALLOW_PUBLIC_API=1"); err != nil {
+		t.Fatalf("ALLOW_PUBLIC_API=1 이면 공개로 시작: %v", err)
+	}
+	if err := run("API_KEY=k", "ALLOW_PUBLIC_API="); err != nil {
+		t.Fatalf("키가 있으면 시작: %v", err)
 	}
 }

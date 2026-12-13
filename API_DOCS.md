@@ -3,7 +3,7 @@
 **Base URL**: `http://<서버IP>:8080/api`
 **Content-Type**: `application/json`
 
-`API_KEY`가 서버에 설정된 경우 인증 헤더가 필요합니다:
+인증 헤더가 필요합니다 (서버는 `API_KEY` 없이는 시작하지 않습니다):
 
 ```http
 Authorization: Bearer <API_KEY>
@@ -11,7 +11,7 @@ Authorization: Bearer <API_KEY>
 X-API-Key: <API_KEY>
 ```
 
-`API_KEY_READONLY` 도 설정돼 있으면 그 키로는 `GET`·`HEAD` 만 됩니다. 다른 메서드는 `403 {"error":"read-only key"}`. 키가 없거나 틀리면 `401 {"error":"unauthorized"}`. `API_KEY` 가 비어 있으면 읽기 전용 키와 상관없이 공개입니다(시작 때 경고 로그). 개인 대시보드처럼 읽기만 하는 곳에는 읽기 전용 키를 씁니다(§11).
+`API_KEY_READONLY` 도 설정돼 있으면 그 키로는 `GET`·`HEAD` 만 됩니다. 다른 메서드는 `403 {"error":"read-only key"}`. 키가 없거나 틀리면 `401 {"error":"unauthorized"}`. `API_KEY` 가 비어 있으면 서버가 시작하지 않고, `ALLOW_PUBLIC_API=1` 로 일부러 띄웠을 때만 읽기 전용 키와 상관없이 공개입니다(시작 때 경고 로그). 개인 대시보드처럼 읽기만 하는 곳에는 읽기 전용 키를 씁니다(§11).
 
 ---
 
