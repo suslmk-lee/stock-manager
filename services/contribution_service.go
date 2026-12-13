@@ -53,7 +53,7 @@ func NewContributionService(db *gorm.DB, ticker *TickerService, funds *FundServi
 	return s
 }
 
-func (s *ContributionService) today() string { return todayKST(s.now()) }
+func (s *ContributionService) today() string { return kstDateString(s.now()) }
 
 type ContributionItemRequest struct {
 	AssetID uint    `json:"asset_id"`
@@ -738,7 +738,7 @@ func (s *ContributionService) RunDue() (*ContributionRunResult, error) {
 	}
 	defer s.runMu.Unlock()
 	now := s.now()
-	today := todayKST(now)
+	today := kstDateString(now)
 	var plans []models.ContributionPlan
 	if err := s.db.Preload("Items.Asset").Where("status = ?", models.PlanStatusActive).Order("id").Find(&plans).Error; err != nil {
 		return nil, err
@@ -757,7 +757,8 @@ func (s *ContributionService) RunDue() (*ContributionRunResult, error) {
 				break
 			}
 			res.Rounds++
-			if err := s.db.Model(&models.ContributionPlan{}).Where("id = ?", p.ID).Update("processed_through", due).Error; err != nil {
+			// 다른 곳(서버/앱)이 이미 더 앞까지 처리했으면 되돌리지 않는다
+			if err := s.db.Model(&models.ContributionPlan{}).Where("id = ? AND COALESCE(processed_through, '') < ?", p.ID, due).Update("processed_through", due).Error; err != nil {
 				res.Errors = append(res.Errors, err.Error())
 				break
 			}

@@ -210,3 +210,46 @@ func TestAccumulationKRWSettleCash(t *testing.T) {
 		t.Fatalf("created %d no_cash %d, want 1 · 1", res.Created, res.NoCash)
 	}
 }
+
+// 여러 곳(앱·서버)이 동시에 돌 때: 다른 곳이 이미 기록한 회차(고유 인덱스 충돌)도 이쪽 예수금에서 빼야
+// 다음 회차를 없는 돈으로 사지 않고, 늦게 끝난 쪽이 더 앞까지 처리한 표시를 되돌리지 않는다
+func TestAccumulationConcurrentRun(t *testing.T) {
+	f := newAccFixture(t)
+	if err := f.db.AutoMigrate(&models.CashEntry{}, &models.Dividend{}); err != nil {
+		t.Fatal(err)
+	}
+	acc := models.Account{Name: "달러", Broker: "테스트", MarketType: models.MarketTypeInternational, Currency: "USD", ForeignSettle: models.SettleUSD}
+	f.db.Create(&acc)
+	cash := NewCashService(f.db, nil)
+	if _, err := cash.Reconcile(acc.ID, CashReconcileRequest{Currency: "USD", Balance: 60, Date: "2026-11-06"}); err != nil {
+		t.Fatal(err)
+	}
+	a := f.asset(t, "SCHD")
+	h := usBars("SCHD", map[string]float64{"2026-11-09": 50, "2026-11-10": 50})
+	created, err := f.svc.CreatePlan(AccumulationPlanRequest{AccountID: acc.ID, AssetID: a.ID, Amount: 50, AmountCurrency: "USD", Schedule: "daily", AutoFrom: "2026-11-09"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan models.AccumulationPlan
+	f.db.Preload("Asset").Preload("Account").First(&plan, created.ID)
+	f.now = time.Date(2026, 11, 10, 23, 0, 0, 0, time.UTC)
+
+	w, err := f.svc.newPlanWallet(plan.Account)
+	if err != nil || w == nil {
+		t.Fatalf("wallet: %v", err)
+	}
+	// 이쪽이 예수금을 읽은 뒤 다른 곳이 11/09 회차($50)를 기록하고 11/12 까지 처리했다
+	f.db.Create(&models.Transaction{AccountID: acc.ID, AssetID: a.ID, Type: models.TransactionTypeBuy, Date: accDay("2026-11-09"), Price: 50, Quantity: 1, PlanID: &plan.ID})
+	f.db.Model(&models.AccumulationPlan{}).Where("id = ?", plan.ID).Update("processed_through", "2026-11-12")
+
+	res := &AccumulationRunResult{}
+	f.svc.processRuns([]*planRun{{p: &plan, bars: sessionBars(h), from: firstPending(&plan), shortWas: plan.CashShortFrom}}, nil, f.now, res, w)
+	if res.Created != 0 || res.NoCash != 1 || len(f.fills(t, plan.ID)) != 1 {
+		t.Fatalf("created %d no_cash %d fills %d, want 0 · 1 · 1 ($10 남아 11/10 은 못 산다)", res.Created, res.NoCash, len(f.fills(t, plan.ID)))
+	}
+	var p models.AccumulationPlan
+	f.db.First(&p, plan.ID)
+	if p.ProcessedThrough != "2026-11-12" || p.CashShortFrom != "" {
+		t.Fatalf("processed %q short %q, want 2026-11-12 · 빈칸", p.ProcessedThrough, p.CashShortFrom)
+	}
+}

@@ -128,7 +128,8 @@ func parseDay(s string) (time.Time, bool) {
 
 func dayString(t time.Time) string { return t.UTC().Format(dateLayout) }
 
-func todayKST(now time.Time) string { return now.In(kst).Format(dateLayout) }
+// todayKST: kstDateString 과 같다 — 다른 파일(today_picks·dividend_upcoming·price_zone·fund_service·dashboard_summary)이 아직 써서 남겨 둔다
+func todayKST(now time.Time) string { return kstDateString(now) }
 
 // sessionClosed: 거래일 day(YYYY-MM-DD)의 종가가 확정됐는지
 func sessionClosed(ticker, day string, now time.Time) bool {
@@ -321,7 +322,7 @@ func (s *AccumulationService) validate(req *AccumulationPlanRequest, now time.Ti
 	}
 	req.AutoFrom = strings.TrimSpace(req.AutoFrom)
 	if req.AutoFrom == "" {
-		req.AutoFrom = todayKST(now)
+		req.AutoFrom = kstDateString(now)
 	} else if _, ok := parseDay(req.AutoFrom); !ok {
 		return planInputErr("자동 기록 시작일 형식이 올바르지 않습니다 (YYYY-MM-DD)")
 	}
@@ -373,7 +374,7 @@ func (s *AccumulationService) CreatePlan(req AccumulationPlanRequest) (*models.A
 	}
 	// 펀드는 좌수를 모르니 지금까지 모은 금액을 앱 기준가로 좌수로 바꾼다 (등록 뒤 평가금액 맞추기로 바로잡는다)
 	if IsFundTicker(asset.Ticker) && req.OpeningAmount > 0 {
-		req.OpeningQuantity = s.fundUnits(asset.ID, req.OpeningAmount, todayKST(now))
+		req.OpeningQuantity = s.fundUnits(asset.ID, req.OpeningAmount, kstDateString(now))
 	}
 
 	plan := models.AccumulationPlan{
@@ -400,7 +401,7 @@ func (s *AccumulationService) CreatePlan(req AccumulationPlanRequest) (*models.A
 	}
 
 	if req.AddOpeningToHoldings {
-		day, _ := parseDay(todayKST(now))
+		day, _ := parseDay(kstDateString(now))
 		tx, err := s.txs.CreateTransaction(CreateTransactionRequest{
 			AccountID: plan.AccountID, AssetID: plan.AssetID, Type: models.TransactionTypeBuy,
 			Date: day, Price: openingPrice, Quantity: req.OpeningQuantity,
@@ -446,7 +447,7 @@ func (s *AccumulationService) UpdatePlan(id uint, req AccumulationPlanRequest) (
 		case req.OpeningAmount <= 0:
 			req.OpeningQuantity = 0
 		case req.OpeningAmount != plan.OpeningAmount || plan.OpeningQuantity <= 0:
-			req.OpeningQuantity = s.fundUnits(plan.AssetID, req.OpeningAmount, todayKST(now))
+			req.OpeningQuantity = s.fundUnits(plan.AssetID, req.OpeningAmount, kstDateString(now))
 		default:
 			req.OpeningQuantity = plan.OpeningQuantity
 		}
@@ -456,7 +457,7 @@ func (s *AccumulationService) UpdatePlan(id uint, req AccumulationPlanRequest) (
 	resumed := plan.Status == models.PlanStatusPaused && req.Status == models.PlanStatusActive
 	// 중지했다가 다시 켜면 쉬던 기간은 채우지 않고 오늘부터 기록한다
 	if resumed {
-		if t := todayKST(now); t > autoFrom {
+		if t := kstDateString(now); t > autoFrom {
 			autoFrom = t
 		}
 	}
@@ -585,7 +586,7 @@ func nextScheduled(p *models.AccumulationPlan, now time.Time) string {
 	if !ok {
 		return ""
 	}
-	if t, ok := parseDay(todayKST(now)); ok && from.Before(t.AddDate(0, 0, -7)) {
+	if t, ok := parseDay(kstDateString(now)); ok && from.Before(t.AddDate(0, 0, -7)) {
 		from = t.AddDate(0, 0, -7) // 오래 밀린 경우에도 가까운 날만 찾는다
 	}
 	for i := 0; i < 70; i++ {
@@ -682,7 +683,7 @@ func (s *AccumulationService) ListPlans() ([]AccumulationPlanView, error) {
 		if IsFundTicker(p.Asset.Ticker) && s.funds != nil {
 			// 펀드: 마지막으로 맞춘 기준가 (없으면 처음 기준가 1,000원) · 맞춘 날
 			v.IsFund = true
-			v.CurrentPrice, v.PriceDate = s.funds.BuyNav(p.AssetID, todayKST(now)), s.fundPriceDate(p.AssetID)
+			v.CurrentPrice, v.PriceDate = s.funds.BuyNav(p.AssetID, kstDateString(now)), s.fundPriceDate(p.AssetID)
 		}
 		if v.CurrentPrice > 0 && investedOK {
 			fx := 0.0
@@ -1002,7 +1003,8 @@ func (s *AccumulationService) processRuns(runs []*planRun, fxAt func(time.Time) 
 			upd["cash_short_from"] = r.p.CashShortFrom
 		}
 		if len(upd) > 0 {
-			s.db.Model(&models.AccumulationPlan{}).Where("id = ?", r.p.ID).Updates(upd)
+			// 다른 곳(서버/앱)이 이미 더 앞까지 처리했으면 늦게 끝난 이쪽이 되돌리지 않는다
+			s.db.Model(&models.AccumulationPlan{}).Where("id = ? AND COALESCE(processed_through, '') < ?", r.p.ID, r.processed).Updates(upd)
 		}
 	}
 }
@@ -1040,9 +1042,10 @@ func (s *AccumulationService) processDay(r *planRun, b sessionBar, fxAt func(tim
 		r.processed = b.day
 		return
 	}
-	if w != nil && !w.affordable(b.day, models.Transaction{
+	buy := models.Transaction{
 		AccountID: p.AccountID, AssetID: p.AssetID, Type: models.TransactionTypeBuy, Date: day, Price: b.close, Quantity: qty, PlanID: &p.ID, Asset: p.Asset,
-	}) {
+	}
+	if w != nil && !w.hasPlanBuy(p.ID, b.day) && !w.affordable(b.day, buy) {
 		res.Skipped++
 		res.NoCash++
 		if p.CashShortFrom == "" {
@@ -1060,6 +1063,10 @@ func (s *AccumulationService) processDay(r *planRun, b sessionBar, fxAt func(tim
 			res.Errors = append(res.Errors, fmt.Sprintf("%s %s: %v", p.Asset.Ticker, b.day, err))
 			r.stopped = true
 			return
+		}
+		// 다른 곳이 기록한 회차도 이 예수금에서 빠져야 뒤 회차를 없는 돈으로 사지 않는다
+		if w != nil && !w.hasPlanBuy(p.ID, b.day) {
+			w.txs = append(w.txs, buy)
 		}
 	} else {
 		res.Created++
@@ -1102,13 +1109,23 @@ func (s *AccumulationService) newPlanWallet(acc models.Account) (*planWallet, er
 	if w.start == "" {
 		return nil, nil
 	}
-	if err := s.db.Preload("Asset").Where("account_id = ?", acc.ID).Find(&w.txs).Error; err != nil {
+	if err := s.db.Preload("Asset", unscopedAsset).Where("account_id = ?", acc.ID).Find(&w.txs).Error; err != nil {
 		return nil, err
 	}
-	if err := s.db.Preload("Asset").Where("account_id = ? AND is_received = ?", acc.ID, true).Find(&w.divs).Error; err != nil {
+	if err := s.db.Preload("Asset", unscopedAsset).Where("account_id = ? AND is_received = ?", acc.ID, true).Find(&w.divs).Error; err != nil {
 		return nil, err
 	}
 	return w, nil
+}
+
+// hasPlanBuy: 이 계획의 그날 회차가 이미 예수금 계산에 들어 있는지
+func (w *planWallet) hasPlanBuy(planID uint, day string) bool {
+	for _, t := range w.txs {
+		if t.PlanID != nil && *t.PlanID == planID && dayString(t.Date) == day {
+			return true
+		}
+	}
+	return false
 }
 
 // balanceAt: day 마감 예수금 (그날까지의 기록만, 앞선 모으기의 자동 환전 포함). extra 가 있으면 그 매수도 더한다.
