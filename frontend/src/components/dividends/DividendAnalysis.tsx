@@ -8,6 +8,7 @@ import { analyzeDividends, monthKeyOf } from '../../utils/dividendAnalysis';
 import { assetPrimary, assetSecondary, tickerFirst } from '../../utils/assetLabel';
 import { ccyOfTicker, loadFxRates, type FxRates } from '../../utils/fx';
 import CardIcon from '../ui/CardIcon';
+import DividendChart from '../DividendChart';
 import BrokerLogo from '../ui/BrokerLogo';
 import { IconBars, IconCalendar, IconChart, IconCoin, IconLayers, IconPercent, IconPie, IconReceipt, IconTrend } from '../ui/appIcons';
 
@@ -368,6 +369,9 @@ export default function DividendAnalysis({ accountId = 0, marketType = 'all', li
           )}
         </>
       )}
+
+      {/* 월별 배당 — 위 카드와 같은 계좌 필터 */}
+      {data && <DividendChart dividends={a.dividends} rates={data.rates} months={months} />}
     </div>
   );
 }

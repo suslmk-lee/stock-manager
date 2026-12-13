@@ -1,88 +1,42 @@
-import { useState, useEffect } from 'react';
+import { useMemo } from 'react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer } from 'recharts';
-import { apiClient } from '../api/client';
 import { Calendar } from 'lucide-react';
 import CardIcon from './ui/CardIcon';
 import { useThemeColors } from '../appearance/AppearanceContext';
 import { IconTrend } from './ui/appIcons';
-
-interface MonthlyDividend {
-  year: number;
-  month: number;
-  total_usd: number;
-  total_krw: number;
-  count: number;
-  label: string;
-  total?: number; // Computed field for display
-}
+import type { Dividend } from '../types/models';
+import { fmtCcy, netDividendKRW, type FxRates } from '../utils/fx';
+import { ymd } from '../utils/date';
 
 interface DividendChartProps {
-  accountId?: number;
+  /** 계좌 필터(계좌·시장·인출 가능/제한)를 거친 배당 기록 — 위 카드와 같은 목록 */
+  dividends: Dividend[];
+  rates: FxRates;
   months?: number;
 }
 
-export default function DividendChart({ accountId, months = 12 }: DividendChartProps) {
+export default function DividendChart({ dividends, rates, months = 12 }: DividendChartProps) {
   const tc = useThemeColors();
-  const [data, setData] = useState<MonthlyDividend[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [totalDividend, setTotalDividend] = useState(0);
 
-  useEffect(() => {
-    loadDividendData();
-  }, [accountId, months]);
-
-  const loadDividendData = async () => {
-    try {
-      setLoading(true);
-      setError(null);
-
-      // Get exchange rate
-      const endDate = new Date();
-      const startDate = new Date();
-      startDate.setMonth(startDate.getMonth() - months);
-
-      const startStr = startDate.toISOString().split('T')[0];
-      const endStr = endDate.toISOString().split('T')[0];
-
-      const [allData, rate] = await Promise.all([
-        apiClient.GetMonthlyDividends(startStr, endStr),
-        apiClient.GetUSDToKRW()
-      ]);
-
-      let result: MonthlyDividend[];
-      if (accountId) {
-        result = await apiClient.GetMonthlyDividendsByAccount(accountId, startStr, endStr) as MonthlyDividend[];
-      } else {
-        result = allData as MonthlyDividend[];
-      }
-
-      // Convert to KRW: USD * rate + KRW
-      const convertedData = result?.map(item => ({
-        ...item,
-        total: (item.total_usd * rate) + item.total_krw
-      })) || [];
-
-      setData(convertedData);
-      
-      const total = convertedData.reduce((sum, item) => sum + (item.total || 0), 0);
-      setTotalDividend(total);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '데이터를 불러오는데 실패했습니다.');
-      console.error('Failed to load dividend data:', err);
-    } finally {
-      setLoading(false);
+  // 최근 N개월 받은 배당(세후, 오늘 환율)을 배당이 있던 달별로
+  const data = useMemo(() => {
+    const now = new Date();
+    const from = ymd(new Date(now.getFullYear(), now.getMonth() - months, now.getDate()));
+    const to = ymd(now);
+    const byMonth = new Map<string, { label: string; total: number; count: number }>();
+    for (const d of dividends) {
+      const day = d.date.slice(0, 10);
+      if (!d.is_received || day < from || day > to) continue;
+      const m = byMonth.get(day.slice(0, 7)) ?? { label: day.slice(0, 7), total: 0, count: 0 };
+      m.total += netDividendKRW(d, rates);
+      m.count += 1;
+      byMonth.set(m.label, m);
     }
-  };
+    return [...byMonth.values()].sort((a, b) => a.label.localeCompare(b.label));
+  }, [dividends, rates, months]);
+  const totalDividend = data.reduce((sum, item) => sum + item.total, 0);
 
-  const formatCurrency = (value: number) => {
-    return new Intl.NumberFormat('ko-KR', {
-      style: 'currency',
-      currency: 'KRW',
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0,
-    }).format(value);
-  };
+  const formatCurrency = (value: number) => fmtCcy(value, 'KRW');
 
   const CustomTooltip = ({ active, payload }: any) => {
     if (active && payload && payload.length) {
@@ -100,26 +54,6 @@ export default function DividendChart({ accountId, months = 12 }: DividendChartP
     }
     return null;
   };
-
-  if (loading) {
-    return (
-      <div className="surface p-6">
-        <div className="flex items-center justify-center h-64">
-          <div className="label-mono">로딩 중...</div>
-        </div>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="surface p-6">
-        <div className="flex items-center justify-center h-64">
-          <div className="text-rose-300">{error}</div>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="surface p-5 sm:p-6">

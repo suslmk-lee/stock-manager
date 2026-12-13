@@ -62,6 +62,8 @@ export interface Analysis {
   grossKRW: number;
   receivedCount: number;
   pendingCount: number;
+  /** 계좌 필터를 거친 배당 기록 (월별 차트가 같은 목록을 쓴다) */
+  dividends: Dividend[];
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -255,5 +257,6 @@ export function analyzeDividends(input: AnalysisInput): Analysis {
     grossKRW,
     receivedCount: received.length,
     pendingCount: divs.length - received.length,
+    dividends: divs,
   };
 }
