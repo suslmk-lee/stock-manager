@@ -19,12 +19,13 @@ type PortfolioSnapshotService struct {
 	cash          *CashService // 월별 요약에 예수금 행을 더한다 (nil 이면 주식만)
 	histCache     historyCache
 	fetchHistory  func(ticker string) (*PriceHistory, error)
+	fetchPrices   func(tickers []string) map[string]*CurrentPrice // 테스트에서 바꾼다
 	// 엔화 등 원화·달러가 아닌 통화의 날짜별 원화 환율 (테스트에서 바꾼다, nil 이면 tickerService 로)
 	fxLookup func(ccy string) func(time.Time) float64
 }
 
 func NewPortfolioSnapshotService(db *gorm.DB, tickerService *TickerService) *PortfolioSnapshotService {
-	s := &PortfolioSnapshotService{db: db, tickerService: tickerService}
+	s := &PortfolioSnapshotService{db: db, tickerService: tickerService, fetchPrices: tickerService.GetCurrentPrices}
 	s.fetchHistory = func(ticker string) (*PriceHistory, error) {
 		return tickerService.GetPriceHistory(ticker, "5y", "1mo")
 	}
@@ -83,18 +84,24 @@ func (s *PortfolioSnapshotService) recordSnapshot(year, month int) error {
 	}
 
 	// Batch fetch prices
-	priceMap := s.tickerService.GetCurrentPrices(tickers)
+	priceMap := s.fetchPrices(tickers)
 
 	// Build snapshots
 	snapshots := make([]models.PortfolioSnapshot, 0, len(holdings))
 	for _, h := range holdings {
 		ticker := h.Asset.Ticker
-		price := 0.0
-		currency := "KRW"
-
-		if p, ok := priceMap[ticker]; ok && p != nil {
-			price = p.Price
-			currency = p.Currency
+		var price float64
+		var currency string
+		if p := lookupPrice(priceMap, ticker); p != nil && finite(p.Price) && p.Price > 0 {
+			price, currency = p.Price, p.Currency
+		} else {
+			// 시세 실패: 가장 최근 월 스냅샷 가격 이월 (일별 스냅샷과 같게). 그것도 없으면 이번 달은 다음에 다시 — 0원이 한 달로 굳지 않게
+			var last models.PortfolioSnapshot
+			if err := s.db.Where("asset_id = ? AND price > 0", h.AssetID).Order("year DESC, month DESC").Limit(1).Find(&last).Error; err != nil || last.Price <= 0 {
+				return fmt.Errorf("%s 시세를 받지 못해 %d-%02d 스냅샷을 미룹니다", ticker, year, month)
+			}
+			price, currency = last.Price, last.Currency
+			log.Printf("[Snapshot] 시세 조회 실패 %s: 이월 가격 %.4f 사용", ticker, price)
 		}
 
 		marketValue := h.Quantity * price
