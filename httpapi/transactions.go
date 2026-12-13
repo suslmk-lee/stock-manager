@@ -27,7 +27,7 @@ func registerTransactionRoutes(api *gin.RouterGroup, s *Services) {
 				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 				return
 			}
-			parsedDate, err := parseDate(req.Date)
+			parsedDate, err := ParseDate(req.Date)
 			if err != nil {
 				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid date format"})
 				return
@@ -66,7 +66,7 @@ func registerTransactionRoutes(api *gin.RouterGroup, s *Services) {
 				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 				return
 			}
-			parsedDate, err := parseDate(req.Date)
+			parsedDate, err := ParseDate(req.Date)
 			if err != nil {
 				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid date format"})
 				return

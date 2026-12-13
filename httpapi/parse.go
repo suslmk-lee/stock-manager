@@ -20,6 +20,3 @@ func ParseDate(dateStr string) (time.Time, error) {
 	}
 	return time.Time{}, errors.New("invalid date format")
 }
-
-// shortcut: transactions.go 가 아직 소문자 이름을 쓴다, 그 파일을 고칠 때 ParseDate 로 바꾸고 지운다
-var parseDate = ParseDate

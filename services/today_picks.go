@@ -222,7 +222,7 @@ func clamp01(v float64) float64 { return math.Max(0, math.Min(1, v)) }
 // 신호 리포트·배당 점수·모으기·계좌·예수금·가격대는 서로 기다릴 필요가 없어 동시에 읽는다 (처음 열 때 시세를 받느라 각각 몇 초씩 걸린다).
 func (s *TodayService) GetTodayPicks() (*TodayPicks, error) {
 	now := s.now()
-	today := todayKST(now)
+	today := kstDateString(now)
 	out := &TodayPicks{Date: today, ComputedAt: now, Picks: []TodayPick{}, Plans: []TodayPlan{}, Ranking: []TodayRow{}}
 
 	var (

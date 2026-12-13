@@ -128,9 +128,6 @@ func parseDay(s string) (time.Time, bool) {
 
 func dayString(t time.Time) string { return t.UTC().Format(dateLayout) }
 
-// todayKST: kstDateString 과 같다 — 다른 파일(today_picks·dividend_upcoming·price_zone·fund_service·dashboard_summary)이 아직 써서 남겨 둔다
-func todayKST(now time.Time) string { return kstDateString(now) }
-
 // sessionClosed: 거래일 day(YYYY-MM-DD)의 종가가 확정됐는지
 func sessionClosed(ticker, day string, now time.Time) bool {
 	d, ok := parseDay(day)

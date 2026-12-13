@@ -227,7 +227,7 @@ func dashboardPortfolio(ser *DailySeries) (*DashboardPortfolio, float64) {
 
 // dividends: 받은 배당(is_received) — 오늘 · 이번 달 · 올해 (KST 날짜). 금액은 세후(기록 금액 − 세금 — 예수금·배당 화면과 같다), 원화는 rate.
 func (s *DashboardService) dividends(now time.Time, rate func(string) float64) (*DashboardDividends, error) {
-	today := todayKST(now)
+	today := kstDateString(now)
 	day0, _ := parseKSTDate(today)
 	yearStart := time.Date(day0.Year(), 1, 1, 0, 0, 0, 0, kst)
 	var recs []models.Dividend

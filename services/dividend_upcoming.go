@@ -83,7 +83,7 @@ func ClampUpcomingDays(days int) int {
 func (s *DividendScoreService) GetUpcoming(days int, fxNow func(ccy string) float64) (*UpcomingDividends, error) {
 	days = ClampUpcomingDays(days)
 	now := s.clock()
-	today := todayKST(now)
+	today := kstDateString(now)
 	day0, _ := parseKSTDate(today)
 	until := day0.AddDate(0, 0, days).Format(dateLayout)
 

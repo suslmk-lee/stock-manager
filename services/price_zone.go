@@ -375,7 +375,7 @@ func (s *PriceZoneService) Refresh() (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	today := todayKST(s.now())
+	today := kstDateString(s.now())
 	var (
 		mu    sync.Mutex
 		rows  []models.PriceZone
@@ -431,7 +431,7 @@ func (s *PriceZoneService) Refresh() (int, error) {
 func (s *PriceZoneService) RefreshIfStale() (bool, error) {
 	now := s.now()
 	var last []models.PriceZone
-	if err := s.db.Where("date = ?", todayKST(now)).Order("updated_at DESC").Limit(1).Find(&last).Error; err != nil {
+	if err := s.db.Where("date = ?", kstDateString(now)).Order("updated_at DESC").Limit(1).Find(&last).Error; err != nil {
 		return false, err
 	}
 	if len(last) > 0 && now.Sub(last[0].UpdatedAt) < zoneStaleAfter && last[0].Formula >= zoneFormula {
@@ -558,7 +558,7 @@ func ZoneAlertMessage(z models.PriceZone) string {
 //   - 좋은 가격(과거에 싸게 산 날이 평소보다 +10%p 이상)만 — 크게 빠진 가격·싼 편·주의는 알리지 않는다
 //   - 바로 전 기록이 싼 편 밖이었을 때만 (처음 계산한 종목은 알리지 않는다), 7일 안에 알렸으면 건너뛴다
 func (s *PriceZoneService) Alerts(enabled bool, now time.Time) ([]models.SignalEvent, error) {
-	today := todayKST(now)
+	today := kstDateString(now)
 	var rows []models.PriceZone
 	if err := s.db.Where("date = ? AND alerted = ?", today, false).Order("asset_id").Find(&rows).Error; err != nil {
 		return nil, err

@@ -39,7 +39,7 @@ type FundService struct {
 
 func NewFundService(db *gorm.DB) *FundService { return &FundService{db: db, now: time.Now} }
 
-func (s *FundService) today() string { return todayKST(s.now()) }
+func (s *FundService) today() string { return kstDateString(s.now()) }
 
 // randomCode: 펀드코드가 없을 때 쓰는 8자리 (영문 대문자·숫자)
 func randomCode() string {
