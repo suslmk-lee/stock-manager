@@ -177,3 +177,68 @@ func TestUpdateTransactionRejectsBadType(t *testing.T) {
 		t.Fatalf("holding = %v @ %v, want 10 @ 100", q, avg)
 	}
 }
+
+// 지난 날짜로 넣은 매수는 뒤 매도의 평단가·실현손익과 지금 평단가를 다시 계산한다
+func TestCreateBackdatedBuyRecomputesLaterSell(t *testing.T) {
+	f := newTxFixture(t, "USD", "AAPL")
+	f.trade(t, models.TransactionTypeBuy, "2026-01-05", 100, 10)
+	sell := f.trade(t, models.TransactionTypeSell, "2026-03-05", 150, 5)
+	f.trade(t, models.TransactionTypeBuy, "2026-02-05", 200, 10)
+
+	if q, avg, _ := f.holding(t); !near(q, 15) || !near(avg, 150) {
+		t.Fatalf("holding = %v @ %v, want 15 @ 150", q, avg)
+	}
+	if p := f.pnl(t, sell.ID); !near(p.BuyAvgPrice, 150) || !near(p.Profit, 0) {
+		t.Fatalf("pnl = %+v, want profit 0 at avg 150", p)
+	}
+}
+
+// 엔화 종목의 실현손익은 엔화, 펀드는 원화
+func TestSellCurrencyYenAndFund(t *testing.T) {
+	for ticker, want := range map[string]string{"7203.T": "JPY", fundTickerPrefix + "K55101BT3418": "KRW"} {
+		t.Run(want, func(t *testing.T) {
+			f := newTxFixture(t, "USD", ticker)
+			f.trade(t, models.TransactionTypeBuy, "2026-01-05", 100, 10)
+			sell := f.trade(t, models.TransactionTypeSell, "2026-02-05", 150, 5)
+			if p := f.pnl(t, sell.ID); p.Currency != want {
+				t.Fatalf("%s currency = %q, want %s", ticker, p.Currency, want)
+			}
+		})
+	}
+}
+
+// 실현손익이 없는 옛 매도도 매도 뒤 평단가로 되돌린다 — 최신 것부터 되돌려야 맞다 (두 매도 사이에 다른 값 매수)
+func TestEditEarlierTradeWithLegacySells(t *testing.T) {
+	f := newTxFixture(t, "USD", "AAPL")
+	f.trade(t, models.TransactionTypeBuy, "2026-01-05", 100, 10)
+	second := f.trade(t, models.TransactionTypeBuy, "2026-02-05", 200, 10)
+	s1 := f.trade(t, models.TransactionTypeSell, "2026-03-05", 250, 5)
+	f.trade(t, models.TransactionTypeBuy, "2026-04-05", 300, 5)
+	s2 := f.trade(t, models.TransactionTypeSell, "2026-05-05", 400, 4)
+	f.db.Unscoped().Where("1 = 1").Delete(&models.RealizedPnL{}) // 실현손익 기록 전의 옛 매도
+
+	if _, err := f.svc.UpdateTransaction(second.ID, CreateTransactionRequest{Type: second.Type, Date: second.Date, Price: 220, Quantity: 10}); err != nil {
+		t.Fatal(err)
+	}
+	// 10@100 + 10@220 = 20@160 → 5 팔아 15@160 → 5@300 사서 20@195 → 4 팔아 16@195
+	if q, avg, _ := f.holding(t); !near(q, 16) || !near(avg, 195) {
+		t.Fatalf("holding = %v @ %v, want 16 @ 195", q, avg)
+	}
+	if p := f.pnl(t, s1.ID); !near(p.Profit, 450) {
+		t.Fatalf("first sell pnl = %+v, want 450", p)
+	}
+	if p := f.pnl(t, s2.ID); !near(p.Profit, 820) {
+		t.Fatalf("second sell pnl = %+v, want 820", p)
+	}
+}
+
+// 다 판 매도에 실현손익도 없으면 평단가를 짐작하지 않고 오류
+func TestEditBeforeLegacySellOutFails(t *testing.T) {
+	f := newTxFixture(t, "USD", "AAPL")
+	buy := f.trade(t, models.TransactionTypeBuy, "2026-01-05", 100, 10)
+	f.trade(t, models.TransactionTypeSell, "2026-02-05", 150, 10)
+	f.db.Unscoped().Where("1 = 1").Delete(&models.RealizedPnL{})
+	if _, err := f.svc.UpdateTransaction(buy.ID, CreateTransactionRequest{Type: buy.Type, Date: buy.Date, Price: 120, Quantity: 10}); err == nil {
+		t.Fatal("want error")
+	}
+}

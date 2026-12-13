@@ -7,7 +7,6 @@ import (
 	"sort"
 	"stock-manager/database"
 	"stock-manager/models"
-	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -81,11 +80,15 @@ func (s *TransactionService) CreateTransaction(req CreateTransactionRequest) (*m
 			return fmt.Errorf("failed to create transaction: %w", err)
 		}
 
-		if err := s.updateHolding(tx, req, transaction, marketCurrency(asset, account)); err != nil {
-			return err
+		// 뒤 날짜 매매가 있으면 그 매도의 평단가·실현손익도 이 거래를 넣어 다시 계산한다
+		var later int64
+		if err := tx.Model(&models.Transaction{}).Where("account_id = ? AND asset_id = ? AND date > ?", req.AccountID, req.AssetID, req.Date).Count(&later).Error; err != nil {
+			return fmt.Errorf("failed to query transactions: %w", err)
 		}
-
-		return nil
+		if later > 0 {
+			return s.rewriteFrom(tx, nil, transaction)
+		}
+		return s.updateHolding(tx, req, transaction, marketCurrency(asset, account))
 	})
 
 	if err != nil {
@@ -222,23 +225,16 @@ func (s *TransactionService) GetTransactionsByAsset(assetID uint) ([]models.Tran
 	return transactions, nil
 }
 
-// marketCurrency 는 티커(우선)와 계좌 통화로 실현손익 통화를 결정한다.
+// marketCurrency 는 티커(우선, 엔화 .T · 펀드 원화 등 그 종목 통화)와 계좌 통화로 실현손익 통화를 결정한다.
 func marketCurrency(asset models.Asset, account models.Account) string {
-	currency := "USD"
-	if asset.Ticker != "" {
-		t := strings.ToUpper(asset.Ticker)
-		if strings.HasSuffix(t, ".KS") || strings.HasSuffix(t, ".KQ") {
-			currency = "KRW"
-		}
-	} else if account.Currency != "" {
-		currency = account.Currency
+	if asset.Ticker == "" && account.Currency != "" {
+		return account.Currency
 	}
-	return currency
+	return tickerCurrency(asset.Ticker)
 }
 
-// reverseTxEffect 는 현재 (qty, totalCost) 에서 거래 1건의 효과를 되돌린다.
-// 보유가 거래 없이 직접 시드된 경우에도 안전하도록, 매도는 실현손익에 저장된
-// BuyAvgPrice 를 사용해 0부터 재생하지 않고 현재 상태에서 증분으로 보정한다.
+// reverseTxEffect 는 현재 (qty, totalCost) 에서 거래 1건의 효과를 되돌린다 (최신 것부터 불러야 한다).
+// 보유가 거래 없이 직접 시드된 경우에도 안전하도록 0부터 재생하지 않고 현재 상태에서 증분으로 보정한다.
 // 여러 건을 되돌리는 중간값은 음수일 수 있어 0 으로 자르지 않는다 (rewriteFrom 이 끝에서 자른다).
 func (s *TransactionService) reverseTxEffect(tx *gorm.DB, txn *models.Transaction, qty, totalCost float64) (float64, float64, error) {
 	switch txn.Type {
@@ -246,10 +242,15 @@ func (s *TransactionService) reverseTxEffect(tx *gorm.DB, txn *models.Transactio
 		qty -= txn.Quantity
 		totalCost -= txn.Price*txn.Quantity + txn.Fee
 	case models.TransactionTypeSell:
-		// 매도 시 사용했던 평단가(BuyAvgPrice)로 되돌린다.
-		var pnl models.RealizedPnL
+		// 매도는 평단가를 바꾸지 않으므로 매도 뒤 평단가 = 매도 때 평단가. 다 팔아 남은 게 없을 때만 실현손익의 평단가로
 		buyAvg := 0.0
-		if err := tx.Where("transaction_id = ?", txn.ID).First(&pnl).Error; err == nil {
+		if qty > 1e-9 {
+			buyAvg = totalCost / qty
+		} else {
+			var pnl models.RealizedPnL
+			if err := tx.Where("transaction_id = ?", txn.ID).First(&pnl).Error; err != nil {
+				return 0, 0, fmt.Errorf("매도(%s)를 되돌릴 평단가를 알 수 없습니다: %w", dayString(txn.Date), err)
+			}
 			buyAvg = pnl.BuyAvgPrice
 		}
 		qty += txn.Quantity
@@ -262,37 +263,47 @@ func (s *TransactionService) reverseTxEffect(tx *gorm.DB, txn *models.Transactio
 	return qty, totalCost, nil
 }
 
-// rewriteFrom 은 old 거래를 upd 로 고치거나 (upd 가 nil 이면 지우고) 같은 계좌·종목의 그 날짜 이후 거래를 다시 쌓는다.
-// 오늘 보유에서 그 날짜 이후 거래를 모두 되돌린 뒤 (날짜, id) 순으로 다시 적용해, 뒤 매도의 평단가·실현손익도 다시 계산한다.
+// rewriteFrom 은 old 거래를 upd 로 고치거나 (upd 가 nil 이면 지우고, old 가 nil 이면 방금 넣은 upd 를 더하고)
+// 같은 계좌·종목의 그 날짜 이후 거래를 다시 쌓는다. 오늘 보유에서 그 날짜 이후 거래를 최신 것부터 되돌린 뒤
+// (날짜, id) 순으로 다시 적용해, 뒤 매도의 평단가·실현손익도 다시 계산한다.
 // 다시 쌓다가 매도 수량이 모자라면 오류 — 호출한 트랜잭션 전체가 취소된다.
-func (s *TransactionService) rewriteFrom(tx *gorm.DB, old models.Transaction, upd *models.Transaction) error {
+func (s *TransactionService) rewriteFrom(tx *gorm.DB, old, upd *models.Transaction) error {
+	ref := old
+	if ref == nil {
+		ref = upd
+	}
 	var account models.Account
-	if err := tx.Unscoped().First(&account, old.AccountID).Error; err != nil {
+	if err := tx.Unscoped().First(&account, ref.AccountID).Error; err != nil {
 		return fmt.Errorf("account not found: %w", err)
 	}
 	var asset models.Asset
-	if err := tx.Unscoped().First(&asset, old.AssetID).Error; err != nil {
+	if err := tx.Unscoped().First(&asset, ref.AssetID).Error; err != nil {
 		return fmt.Errorf("asset not found: %w", err)
 	}
 	var holding models.Holding
-	hErr := tx.Where("account_id = ? AND asset_id = ?", old.AccountID, old.AssetID).First(&holding).Error
+	hErr := tx.Where("account_id = ? AND asset_id = ?", ref.AccountID, ref.AssetID).First(&holding).Error
 	if hErr != nil && !errors.Is(hErr, gorm.ErrRecordNotFound) {
 		return fmt.Errorf("failed to query holding: %w", hErr)
 	}
 	qty, totalCost := holding.Quantity, holding.AveragePrice*holding.Quantity
 
-	from := old.Date
+	from := ref.Date
 	if upd != nil && upd.Date.Before(from) {
 		from = upd.Date
 	}
 	var all []models.Transaction
-	if err := tx.Where("account_id = ? AND asset_id = ?", old.AccountID, old.AssetID).Find(&all).Error; err != nil {
+	if err := tx.Where("account_id = ? AND asset_id = ?", ref.AccountID, ref.AssetID).Find(&all).Error; err != nil {
 		return fmt.Errorf("failed to query transactions: %w", err)
 	}
+	sort.SliceStable(all, func(i, j int) bool { return txBefore(all[j], all[i]) }) // 최신 것부터
 	var redo []models.Transaction
 	for i := range all {
 		t := all[i]
 		if t.Date.Before(from) {
+			continue
+		}
+		if old == nil && t.ID == upd.ID { // 방금 넣은 거래는 아직 보유에 없다
+			redo = append(redo, t)
 			continue
 		}
 		var err error
@@ -300,7 +311,7 @@ func (s *TransactionService) rewriteFrom(tx *gorm.DB, old models.Transaction, up
 			return err
 		}
 		switch {
-		case t.ID != old.ID:
+		case old == nil || t.ID != old.ID:
 			redo = append(redo, t)
 		case upd != nil:
 			redo = append(redo, *upd)
@@ -311,20 +322,18 @@ func (s *TransactionService) rewriteFrom(tx *gorm.DB, old models.Transaction, up
 	}
 	totalCost = math.Max(totalCost, 0)
 
-	if upd == nil {
-		if err := tx.Delete(&old).Error; err != nil {
+	switch {
+	case upd == nil:
+		if err := tx.Delete(old).Error; err != nil {
 			return fmt.Errorf("failed to delete transaction: %w", err)
 		}
-	} else if err := tx.Save(upd).Error; err != nil {
-		return fmt.Errorf("failed to update transaction: %w", err)
+	case old != nil:
+		if err := tx.Save(upd).Error; err != nil {
+			return fmt.Errorf("failed to update transaction: %w", err)
+		}
 	}
 
-	sort.SliceStable(redo, func(i, j int) bool {
-		if !redo[i].Date.Equal(redo[j].Date) {
-			return redo[i].Date.Before(redo[j].Date)
-		}
-		return redo[i].ID < redo[j].ID
-	})
+	sort.SliceStable(redo, func(i, j int) bool { return txBefore(redo[i], redo[j]) })
 	currency := marketCurrency(asset, account)
 	for i := range redo {
 		avg := 0.0
@@ -335,7 +344,15 @@ func (s *TransactionService) rewriteFrom(tx *gorm.DB, old models.Transaction, up
 			return err
 		}
 	}
-	return s.persistHolding(tx, old.AccountID, old.AssetID, qty, totalCost)
+	return s.persistHolding(tx, ref.AccountID, ref.AssetID, qty, totalCost)
+}
+
+// txBefore: (날짜, id) 순서
+func txBefore(a, b models.Transaction) bool {
+	if !a.Date.Equal(b.Date) {
+		return a.Date.Before(b.Date)
+	}
+	return a.ID < b.ID
 }
 
 // persistHolding 은 최종 (qty, totalCost) 로 보유를 갱신/생성/삭제한다.
@@ -402,7 +419,7 @@ func (s *TransactionService) UpdateTransaction(id uint, req CreateTransactionReq
 	upd.Quantity = req.Quantity
 	upd.Fee = req.Fee
 	upd.Notes = req.Notes
-	if err := s.db.Transaction(func(tx *gorm.DB) error { return s.rewriteFrom(tx, existing, &upd) }); err != nil {
+	if err := s.db.Transaction(func(tx *gorm.DB) error { return s.rewriteFrom(tx, &existing, &upd) }); err != nil {
 		return nil, err
 	}
 	return &upd, nil
@@ -462,5 +479,5 @@ func (s *TransactionService) DeleteTransaction(transactionID uint) error {
 	if err := s.db.First(&existing, transactionID).Error; err != nil {
 		return fmt.Errorf("transaction not found: %w", err)
 	}
-	return s.db.Transaction(func(tx *gorm.DB) error { return s.rewriteFrom(tx, existing, nil) })
+	return s.db.Transaction(func(tx *gorm.DB) error { return s.rewriteFrom(tx, &existing, nil) })
 }
