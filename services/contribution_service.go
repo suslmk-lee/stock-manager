@@ -283,37 +283,42 @@ func (s *ContributionService) syncOpenings(p *models.ContributionPlan, req Contr
 				continue
 			}
 		}
-		if had {
-			if err := s.txs.DeleteTransaction(o.tx.ID); err != nil {
-				return err
-			}
-			if fund {
-				if err := s.db.Where("asset_id = ? AND date = ? AND source = ?", a.ID, p.StartedOn, "opening").Delete(&models.FundPrice{}).Error; err != nil {
-					return err
-				}
-			}
-		}
-		if paid <= 0 {
-			continue
+		var r *CreateTransactionRequest // 새 시작 잔고 매수 (없으면 nil)
+		switch units := math.Floor(it.OpeningCost/fundStartNav/contribQtyStep) * contribQtyStep; {
+		case paid <= 0:
+		case !fund:
+			r = &CreateTransactionRequest{AccountID: p.AccountID, AssetID: a.ID, Type: models.TransactionTypeBuy,
+				Date: t, Price: it.OpeningAvg, Quantity: it.OpeningQty, Notes: contribOpeningNote}
+		case units > 0:
+			r = &CreateTransactionRequest{AccountID: p.AccountID, AssetID: a.ID, Type: models.TransactionTypeBuy,
+				Date: t, Price: it.OpeningCost / units, Quantity: units, Notes: contribOpeningNote + " (원금)"}
 		}
 		var tx *models.Transaction
 		var err error
-		if fund {
-			units := math.Floor(it.OpeningCost/fundStartNav/contribQtyStep) * contribQtyStep
-			if units <= 0 {
-				continue
-			}
-			tx, err = s.txs.CreateTransaction(CreateTransactionRequest{AccountID: p.AccountID, AssetID: a.ID, Type: models.TransactionTypeBuy,
-				Date: t, Price: it.OpeningCost / units, Quantity: units, Notes: contribOpeningNote + " (원금)"})
-			if err == nil {
-				err = s.setOpeningNav(a.ID, day, it.OpeningValue, units)
-			}
-		} else {
-			tx, err = s.txs.CreateTransaction(CreateTransactionRequest{AccountID: p.AccountID, AssetID: a.ID, Type: models.TransactionTypeBuy,
-				Date: t, Price: it.OpeningAvg, Quantity: it.OpeningQty, Notes: contribOpeningNote})
+		switch {
+		case r == nil && had:
+			err = s.txs.DeleteTransaction(o.tx.ID)
+		case r == nil:
+		case had: // 지우고 다시 만들면 뒤 매도가 기대는 시작 잔고는 지울 수 없어 그 기록을 고친다
+			tx, err = s.txs.UpdateTransaction(o.tx.ID, *r)
+		default:
+			tx, err = s.txs.CreateTransaction(*r)
 		}
 		if err != nil {
 			return err
+		}
+		if had && fund {
+			if err := s.db.Where("asset_id = ? AND date = ? AND source = ?", a.ID, p.StartedOn, "opening").Delete(&models.FundPrice{}).Error; err != nil {
+				return err
+			}
+		}
+		if tx == nil {
+			continue
+		}
+		if fund {
+			if err := s.setOpeningNav(a.ID, day, it.OpeningValue, tx.Quantity); err != nil {
+				return err
+			}
 		}
 		id := tx.ID
 		links[it.AssetID] = &id
