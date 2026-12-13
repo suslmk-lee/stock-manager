@@ -1,5 +1,6 @@
 import type { Account, Asset, Dividend, Holding } from '../types/models';
 import { isKRTicker } from './assetLabel';
+import { ymd } from './date';
 
 /**
  * 배당 분석 계산 (화면과 분리한 순수 함수).
@@ -79,7 +80,6 @@ export function dividendMonths(year: number, dates: string[], now = new Date()):
   return { first, months: Math.max(1, last - first + 1) };
 }
 const addMonths = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth() + n, Math.min(d.getDate(), 28));
-const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const currencyOf = (d: Dividend) => (d.currency || (isKRTicker(d.asset?.ticker) ? 'KRW' : 'USD')).toUpperCase();
 
 const CYCLE_MONTHS: Record<Cycle, number> = { 월: 1, 격월: 2, 분기: 3, 반기: 6, 연: 12, 불규칙: 0 };

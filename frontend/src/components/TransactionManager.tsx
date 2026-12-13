@@ -7,6 +7,7 @@ import { useThemeColors } from '../appearance/AppearanceContext';
 import { Plus, ArrowUpCircle, ArrowDownCircle, TrendingUp, X, Search, Info } from 'lucide-react';
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
 import { calculateFee, roundFee } from '../utils/fees';
+import { kstDate } from '../utils/date';
 import Portal from './ui/Portal';
 import DatePicker from './ui/DatePicker';
 import { IconBuy, IconHistory, IconLayers, IconSell, IconTrend, IconTrendDown, type AppIcon } from './ui/appIcons';
@@ -117,7 +118,7 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
     accountId: 0,
     assetId: 0,
     type: 'Buy' as 'Buy' | 'Sell',
-    date: new Date().toISOString().split('T')[0],
+    date: kstDate(),
     price: '',
     quantity: '',
     fee: '',
@@ -314,7 +315,7 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
       accountId: selectedAccount,
       assetId,
       type: 'Sell',
-      date: new Date().toISOString().split('T')[0],
+      date: kstDate(),
       price: '',
       quantity: String(holding.quantity),
       fee: '',
@@ -333,7 +334,7 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
       accountId: selectedAccount,
       assetId,
       type: 'Buy',
-      date: new Date().toISOString().split('T')[0],
+      date: kstDate(),
       price: '',
       quantity: '',
       fee: '',
@@ -518,7 +519,7 @@ export default function TransactionManager({ selectedAccountId = 0, onAccountCha
       accountId: selectedAccount,
       assetId: 0,
       type: 'Buy',
-      date: new Date().toISOString().split('T')[0],
+      date: kstDate(),
       price: '',
       quantity: '',
       fee: '',

@@ -1,4 +1,5 @@
 import type { Account, AccumulationPlanRequest, AccumulationPlanView, Asset, PlanCurrency } from '../../types/models';
+import { kstDate } from '../../utils/date';
 
 // 주식 모으기 화면의 문구·숫자 표기와 기본값
 
@@ -83,12 +84,6 @@ export function floorQty(amountInAssetCcy: number, price: number, step: number):
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
-
-/** 한국 시각 기준 날짜 YYYY-MM-DD */
-export function kstDate(d = new Date(), addDays = 0): string {
-  const t = new Date(d.getTime() + 9 * 3600_000 + addDays * 86400_000);
-  return `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}`;
-}
 
 /** 다음 평일 (YYYY-MM-DD 기준) */
 function nextWeekday(day: string): string {

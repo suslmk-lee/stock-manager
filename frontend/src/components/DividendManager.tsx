@@ -3,6 +3,7 @@ import { PageActions } from './shell/PageSlots';
 import SplitView from './shell/SplitView';
 import { apiClient } from '../api/client';
 import { ccyOfTicker } from '../utils/fx';
+import { kstDate } from '../utils/date';
 import { Account, Asset, Dividend, HoldingCheck, Transaction } from '../types/models';
 import HoldingFixModal from './holding/HoldingFixModal';
 import { Plus, DollarSign, Calendar, Edit2, Trash2, ChevronRight, LayoutList, Clock, TrendingUp, Wallet } from 'lucide-react';
@@ -70,7 +71,7 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
   const [formData, setFormData] = useState({
     accountId: 0,
     assetId: 0,
-    date: new Date().toISOString().split('T')[0],
+    date: kstDate(),
     amount: '',
     currency: 'USD',
     isReceived: true,
@@ -396,7 +397,7 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
     setFormData({
       accountId: selectedAccount,
       assetId: 0,
-      date: new Date().toISOString().split('T')[0],
+      date: kstDate(),
       amount: '',
       currency: 'USD',
       isReceived: true,
@@ -990,7 +991,7 @@ export default function DividendManager({ selectedAccountId = 0, onAccountChange
               setFormData({
                 accountId: selectedAccount,
                 assetId: 0,
-                date: formData.date || new Date().toISOString().split('T')[0], // 이전 날짜 유지, 없으면 오늘
+                date: formData.date || kstDate(), // 이전 날짜 유지, 없으면 오늘
                 amount: '',
                 currency: 'USD',
                 isReceived: true,
