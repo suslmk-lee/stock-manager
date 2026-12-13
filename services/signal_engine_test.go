@@ -12,7 +12,9 @@ var sigNow = time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 
 func approx(a, b float64) bool { return math.Abs(a-b) < 1e-6 }
 
-func noRules() models.SignalRuleConfig { return models.SignalRuleConfig{SellMode: "any", BuyMode: "any"} }
+func noRules() models.SignalRuleConfig {
+	return models.SignalRuleConfig{SellMode: "any", BuyMode: "any"}
+}
 
 func krwAsset(id uint, price, qty, avg float64, rule models.SignalRuleConfig) SignalAssetInput {
 	return SignalAssetInput{
