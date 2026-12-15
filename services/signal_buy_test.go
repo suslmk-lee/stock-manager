@@ -135,7 +135,7 @@ func TestVolStopCheck(t *testing.T) {
 }
 
 func buyTxn(acct uint, daysAgo int, price float64) SignalTxnInput {
-	return SignalTxnInput{AccountID: acct, Type: models.TransactionTypeBuy, Date: sigNow.AddDate(0, 0, -daysAgo), Quantity: 1, Price: price}
+	return SignalTxnInput{AccountID: acct, Type: models.TransactionTypeBuy, Date: sigNow.AddDate(0, 0, -daysAgo), Quantity: 5, Price: price}
 }
 
 func buyRule() models.SignalRuleConfig {
@@ -189,16 +189,16 @@ func TestBuyExclusions(t *testing.T) {
 	if it = evalOne(t, in); it.Action != SignalBuy || it.BuyExcludedReason != "" {
 		t.Errorf("cooldown over %+v", it)
 	}
-	// 소수점 매수(주식 모으기)는 마지막 매수로 보지 않는다 — 온주 매수는 20일 전, 소수점은 어제
-	frac := buyTxn(1, 1, 79)
-	frac.Quantity = 0.0225
-	in.Txns = []SignalTxnInput{buyTxn(1, 20, 90), frac}
+	// 5주 미만 매수(주식 모으기 소수점·1주씩)는 마지막 매수로 보지 않는다 — 5주 매수는 20일 전, 작은 매수는 어제·그제
+	frac, one, four := buyTxn(1, 1, 79), buyTxn(1, 2, 80), buyTxn(1, 3, 81)
+	frac.Quantity, one.Quantity, four.Quantity = 0.0225, 1, 4.9
+	in.Txns = []SignalTxnInput{buyTxn(1, 20, 90), frac, one, four}
 	if it = evalOne(t, in); it.Action != SignalBuy || it.DaysSinceLastBuy != 20 || it.LastBuyPrice != 90 {
-		t.Errorf("fractional buy counted %+v", it)
+		t.Errorf("small buy counted %+v", it)
 	}
-	in.Txns = []SignalTxnInput{frac} // 소수점만 있으면 마지막 매수 없음 — 대기에 걸리지 않음
+	in.Txns = []SignalTxnInput{frac, one} // 작은 매수만 있으면 마지막 매수 없음 — 대기에 걸리지 않음
 	if it = evalOne(t, in); it.Action != SignalBuy || it.LastBuyDate != "" {
-		t.Errorf("fractional only %+v", it)
+		t.Errorf("small only %+v", it)
 	}
 	// 둘 다 해당되면 쿨다운이 사유, 상세는 둘 다
 	r.BuyMaxWeightEnabled, r.BuyMaxWeightPct = true, 20

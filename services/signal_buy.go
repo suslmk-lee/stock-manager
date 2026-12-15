@@ -48,8 +48,11 @@ func groupSellHit(checks []SignalCheck, profitMin, riskMin int) bool {
 }
 
 // applyLastBuy 는 전 계좌 거래 중 가장 최근 매수(날짜 기준, 같은 날이면 목록 뒤쪽)를 찾아 마지막 매수 필드를 채운다.
-// 소수점 매수(주식 모으기 등 0.02주씩)는 빼고 온주 매수만 본다 — 매일 모으면 재매수 대기가 끝나지 않고 마지막 매수가도 지금 가격을 따라가서.
-// 펀드는 좌수가 늘 소수라 그대로 센다.
+// 한 번에 5주 이상 산 매수만 본다 — 주식 모으기(0.02주씩 매일)·1주씩 사는 적립까지 세면 재매수 대기가 끝나지 않고 마지막 매수가도 지금 가격을 따라가서.
+// 펀드는 좌수 단위라 그대로 센다.
+// shortcut: 5주는 고정 — 한 주가 비싼 종목(1~4주씩 사는 경우)까지 맞추려면 프로필 설정으로
+const lastBuyMinQty = 5
+
 func applyLastBuy(item *SignalItem, txns []SignalTxnInput, price float64, now time.Time) {
 	fund := IsFundTicker(item.Ticker)
 	var last *SignalTxnInput
@@ -58,7 +61,7 @@ func applyLastBuy(item *SignalItem, txns []SignalTxnInput, price float64, now ti
 		if t.Type != models.TransactionTypeBuy {
 			continue
 		}
-		if !fund && math.Abs(t.Quantity-math.Round(t.Quantity)) > 1e-6 {
+		if !fund && t.Quantity < lastBuyMinQty-1e-9 {
 			continue
 		}
 		if last == nil || !t.Date.Before(last.Date) {
