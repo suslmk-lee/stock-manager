@@ -282,7 +282,7 @@ const BUY_EXCLUDE_RULES: RuleDef[] = [
   {
     enabled: 'buy_cooldown_enabled',
     label: '매수 쿨다운',
-    desc: '최근 매수한 지 기준 일수 이내이면 매수 조건을 충족해도 매수 검토에서 제외합니다. 개수 조건에는 포함되지 않습니다.',
+    desc: '최근 매수한 지 기준 일수 이내이면 매수 조건을 충족해도 매수 검토에서 제외합니다. 소수점 매수(주식 모으기 등)는 최근 매수로 보지 않습니다. 개수 조건에는 포함되지 않습니다.',
     fields: [{ key: 'buy_cooldown_days', label: '최근 매수', suffix: '일 이내 매수 시' }],
   },
   {
@@ -297,7 +297,7 @@ const BUY_RULES: RuleDef[] = [
   {
     enabled: 'last_buy_dip_enabled',
     label: '마지막 매수가 대비 하락',
-    desc: '가장 최근 매수가보다 기준 이상 떨어지면 다음 매수를 검토합니다. 한 번 사면 기준점이 그 가격으로 내려가 같은 신호가 반복되지 않고 자연스럽게 나눠 사게 됩니다.',
+    desc: '가장 최근 매수가(소수점 매수 제외)보다 기준 이상 떨어지면 다음 매수를 검토합니다. 한 번 사면 기준점이 그 가격으로 내려가 같은 신호가 반복되지 않고 자연스럽게 나눠 사게 됩니다.',
     fields: [{ key: 'last_buy_dip_pct', label: '마지막 매수가 대비', suffix: '%' }],
   },
   { enabled: 'buy_dip_enabled', label: '평단 대비 하락', desc: '현재가가 평단보다 기준 이상 낮으면 추가 매수를 검토합니다.', fields: [{ key: 'buy_dip_pct', label: '기준', suffix: '%' }] },

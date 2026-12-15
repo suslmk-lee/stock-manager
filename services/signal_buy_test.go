@@ -189,6 +189,17 @@ func TestBuyExclusions(t *testing.T) {
 	if it = evalOne(t, in); it.Action != SignalBuy || it.BuyExcludedReason != "" {
 		t.Errorf("cooldown over %+v", it)
 	}
+	// 소수점 매수(주식 모으기)는 마지막 매수로 보지 않는다 — 온주 매수는 20일 전, 소수점은 어제
+	frac := buyTxn(1, 1, 79)
+	frac.Quantity = 0.0225
+	in.Txns = []SignalTxnInput{buyTxn(1, 20, 90), frac}
+	if it = evalOne(t, in); it.Action != SignalBuy || it.DaysSinceLastBuy != 20 || it.LastBuyPrice != 90 {
+		t.Errorf("fractional buy counted %+v", it)
+	}
+	in.Txns = []SignalTxnInput{frac} // 소수점만 있으면 마지막 매수 없음 — 대기에 걸리지 않음
+	if it = evalOne(t, in); it.Action != SignalBuy || it.LastBuyDate != "" {
+		t.Errorf("fractional only %+v", it)
+	}
 	// 둘 다 해당되면 쿨다운이 사유, 상세는 둘 다
 	r.BuyMaxWeightEnabled, r.BuyMaxWeightPct = true, 20
 	in = krwAsset(1, 80, 10, 100, r)

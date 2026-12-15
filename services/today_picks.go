@@ -683,7 +683,7 @@ func todayReasons(it SignalItem, p TodayPick, metLabels []string, row DivScoreRo
 		out = append(out, fmt.Sprintf("52주 고점 대비 %.1f%%", it.FromHighPct))
 	}
 	if len(out) < 3 && it.DaysSinceLastBuy > 0 {
-		out = append(out, fmt.Sprintf("마지막 매수 %d일 전", it.DaysSinceLastBuy))
+		out = append(out, fmt.Sprintf("마지막 온주 매수 %d일 전", it.DaysSinceLastBuy))
 	}
 	return firstN(out, 3)
 }

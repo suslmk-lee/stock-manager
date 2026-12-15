@@ -327,7 +327,7 @@ export function SignalCard({
         </>,
       );
     }
-    if (item.last_buy_date) flowParts.push(<>마지막 매수 <span className="text-zinc-200">{item.last_buy_date}</span>{item.from_last_buy_pct !== undefined && <> · <span className={signTone(item.from_last_buy_pct)}>{fmtSignedPct(item.from_last_buy_pct)}</span></>}</>);
+    if (item.last_buy_date) flowParts.push(<>마지막 온주 매수 <span className="text-zinc-200">{item.last_buy_date}</span>{item.from_last_buy_pct !== undefined && <> · <span className={signTone(item.from_last_buy_pct)}>{fmtSignedPct(item.from_last_buy_pct)}</span></>}</>);
     if (item.short_change_days && item.short_change_pct !== undefined) flowParts.push(<>{item.short_change_days}거래일 <span className={signTone(item.short_change_pct)}>{fmtSignedPct(item.short_change_pct)}</span></>);
     if (item.recent_low_price && item.from_recent_low_pct !== undefined) flowParts.push(<>저점 대비 <span className={signTone(item.from_recent_low_pct)}>{fmtSignedPct(item.from_recent_low_pct)}</span></>);
     if (item.volatility_pct) flowParts.push(<>변동성 연 <span className="text-zinc-200">{fmtPct(item.volatility_pct)}</span></>);
